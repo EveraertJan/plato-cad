@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plato · parametric CAD for students</title>
-<meta name="claude:search" content="Plato is a browser-based parametric CAD tool for students, a mix of Tinkercad and Onshape. You sketch 2D shapes, add constraints and dimensions until they are fully defined, then extrude, shell, fillet and chamfer them into printable parts, with a history tree and named parameters. Guided lessons and levels introduce the tools step by step. Parts export as STL for 3D printing and STEP for other CAD programs.">
+<meta name="claude:search" content="Plato is a browser-based parametric CAD tool for students, a mix of Tinkercad and Onshape. You sketch 2D shapes, add constraints and dimensions until they are fully defined, then extrude, shell, round and chamfer them into printable parts, with a history tree and named parameters. Guided lessons and levels introduce the tools step by step. Parts export as STL for 3D printing; the project file records every step.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,700;112,800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -62,7 +62,7 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
   <div class="mwrap"><button class="btn" data-menu="m-file">File</button><div class="menu" id="m-file" hidden>
     <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button></div></div>
   <div class="mwrap"><button class="btn primary" data-menu="m-exp">Export</button><div class="menu" id="m-exp" hidden>
-    <button class="mi" id="exp-stl"><b>STL</b><small>For your slicer and 3D printer</small></button><button class="mi" id="exp-step"><b>STEP</b><small>Exact model for other CAD programs</small></button></div></div>
+    <button class="mi" id="exp-stl"><b>STL</b><small>For your slicer and 3D printer</small></button></div></div>
   <input type="file" id="open-file" accept=".json,application/json" hidden>
 </header>
 
@@ -205,7 +205,7 @@ body.sketching #coach{bottom:58px}
   <div class="vbar" id="pickbar"><span id="pick-txt"></span><button class="btn primary" id="pick-done">Done</button></div>
   <div id="sk-hint"></div>
   <div id="popover" hidden></div>
-  <div id="loading"><div id="load-txt">Loading the geometry engine… (about 23 MB, only the first time)</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
+  <div id="loading"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
   <div id="busy" hidden>Rebuilding…</div>
   <div id="coach" hidden></div>
 </main>

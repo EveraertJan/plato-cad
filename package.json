@@ -5,10 +5,10 @@
   "scripts": {},
   "keywords": [],
   "author": "",
+  "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",
-    "replicad": "^1.2.1",
-    "replicad-opencascadejs": "^1.2.1",
+    "manifold-3d": "^4.0.0",
     "three": "^0.187.0"
   },
   "type": "module"

@@ -16,14 +16,14 @@ const TYPES = {
   extrude: { label: 'Extrude', icon: '⇡', min: 1, help: 'Gives a closed sketch thickness: add material or cut it away.' },
   box: { label: 'Box', icon: '▣', min: 2, help: 'A quick block, no sketch needed.' },
   cylinder: { label: 'Cylinder', icon: '◉', min: 2, help: 'A quick round post or hole.' },
-  fillet: { label: 'Fillet', icon: '◜', min: 2, help: 'Rounds edges. Nicer to hold, stronger when printed.' },
+  fillet: { label: 'Fillet', icon: '◜', min: 99, help: 'No longer available: use Round corners on an Extrude or Box.' },
   shell: { label: 'Shell', icon: '◫', min: 2, help: 'Hollows out a body with an even wall. Great for enclosures.' },
-  chamfer: { label: 'Chamfer', icon: '◸', min: 3, help: 'Cuts edges at 45°. Prints well on the bottom edge.' },
+  chamfer: { label: 'Chamfer', icon: '◸', min: 2, help: 'Bevels edges at 45°. A small one on the bottom edge stops the first layer from bulging; on a hole it makes a countersink.' },
 };
 const DEFAULTS = {
   sketch: () => ({ plane: 'XY', offset: '0', sketch: emptySketch() }),
-  extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false }),
-  box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add' }),
+  extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false, corner: '0' }),
+  box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add', corner: '0' }),
   cylinder: () => ({ d: '10', h: '20', x: '0', y: '0', z: '0', mode: 'add' }),
   shell: () => ({ thickness: '2', open: 'top', body: 'last' }),
   fillet: () => ({ radius: '2', edges: 'vertical', body: 'last' }),
@@ -34,8 +34,9 @@ const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New body', 3]];
 const FIELDS = {
   sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 }],
   extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
-    { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' }],
-  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
+    { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
+    { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 }],
+  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
   fillet: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
@@ -347,8 +348,8 @@ function renderProps() {
     if (fd.show && !fd.show(f)) return '';
     const v = f[fd.k]; const id = 'fld-' + fd.k;
     if (fd.kind === 'expr') {
-      let hint = ''; try { const n = evaluate(v, app.scope); hint = String(v).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (e) { hint = `<span class="err">${esc(e.message)}</span>`; }
-      return `<label class="fld" for="${id}"><span>${fd.label}</span><span class="inp"><input id="${id}" data-k="${fd.k}" value="${esc(v)}" spellcheck="false" autocomplete="off"><em>mm</em></span><small class="calc">${hint}</small></label>`;
+      let hint = ''; if (!(fd.k === 'corner' && String(v ?? '').trim() === '')) { try { const n = evaluate(v, app.scope); hint = String(v).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (e) { hint = `<span class="err">${esc(e.message)}</span>`; } }
+      return `<label class="fld" for="${id}"><span>${fd.label}</span><span class="inp"><input id="${id}" data-k="${fd.k}" value="${esc(v ?? '')}" placeholder="${fd.k === 'corner' ? '0 = sharp' : ''}" spellcheck="false" autocomplete="off"><em>mm</em></span><small class="calc">${hint}</small></label>`;
     }
     if (fd.kind === 'seg') return `<div class="fld"><span>${fd.label}</span><div class="seg" role="group">${fd.opts.filter((o) => !o[2] || app.level >= o[2]).map(([val, lab]) => `<button type="button" data-k="${fd.k}" data-v="${val}" class="${v === val ? 'on' : ''}">${lab}</button>`).join('')}</div></div>`;
     if (fd.kind === 'select') return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${fd.opts.map(([val, lab]) => `<option value="${val}" ${v === val ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>`;
@@ -365,7 +366,7 @@ function renderProps() {
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
   if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="blue">${st.dof} free</b>`}</p>`; }
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
-    ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}
+    ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}${r?.note ? `<p class="muted">${esc(r.note)}</p>` : ''}
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
   $('#edit-sketch')?.addEventListener('click', () => enterSketch(f.id));
   $('#pick-edges')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('edge', f.id)));
@@ -423,7 +424,7 @@ function statusBar() {
 }
 
 // ---------------------------------------------------------------- files
-const ALLOWED = new Set(['json', 'zip', 'txt']);
+const ALLOWED = new Set(['json', 'zip', 'txt']); // stl is not on the claude.ai viewer's list, so it gets zipped there
 const dlNS = typeof window.claude?.use === 'function' ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null);
 async function saveFile(name, blob) {
   const ns = await Promise.race([dlNS, new Promise((r) => setTimeout(() => r(null), 5000))]);
@@ -447,7 +448,6 @@ function exportCAD(format) {
     .catch((e) => toast('Export failed: ' + e.message, 'warn'));
 }
 $('#exp-stl').onclick = () => exportCAD('stl');
-$('#exp-step').onclick = () => exportCAD('step');
 $('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };
 $('#open-file').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;

@@ -4,7 +4,7 @@ Working name: **Plato** (a nod to the platonic solids: simple, exact shapes).
 
 ## Goal
 
-A parametric CAD tool that runs entirely in the browser, with no account and no install. It teaches the Onshape way of thinking: sketch, constrain, extrude, history. It stays as approachable as Tinkercad. The output is a real solid that exports to **STL** (slicers) and **STEP** (other CAD programs).
+A parametric CAD tool that runs entirely in the browser, with no account and no install. It teaches the Onshape way of thinking: sketch, constrain, extrude, history. It stays as approachable as Tinkercad. The output is a printable solid exported as **STL**, plus the project file (`.json`), which records every step and size the student chose, so it doubles as the student's reasoning for grading.
 
 ## Scope
 
@@ -19,12 +19,12 @@ A parametric CAD tool that runs entirely in the browser, with no account and no 
    - Constraints: coincident, horizontal, vertical, parallel, perpendicular, equal, point-on-line, fix, plus dimensions (length, distance, horizontal/vertical distance, diameter).
    - Live **degrees-of-freedom** feedback: blue geometry is still free, black/white geometry is fully defined. A constraint that conflicts or repeats another is rejected with an explanation. This feedback is the core teaching moment.
 3. **Features** build up the history tree:
-   - Extrude: new body / add / cut; blind, symmetric, reversed or through-all
-   - Box and Cylinder: quick primitives with position, Tinkercad-style
+   - Extrude: new body / add / cut; blind, symmetric, reversed or through-all; optional **round corners** (rounds the vertical corners of the profile)
+   - Box and Cylinder: quick primitives with position, Tinkercad-style (Box also has round corners)
    - Shell: hollow out a body with a wall thickness and an open face
-   - Fillet and Chamfer: on edges picked one by one in 3D, or on a whole group (vertical, top, bottom, all)
+   - Chamfer: on edges picked one by one in 3D, or on a whole group (vertical, top, bottom, all). Works on straight edges, hole and post rims (countersinks) and rounded outlines
 4. **History tree**: click any step to edit it, and everything after it rebuilds. Steps can be suppressed, reordered or deleted. A failing step turns red with a readable message, and the model shows up to the last good step.
-5. **Export**: STL for the slicer, STEP for other CAD, and the project as `.json` to hand in or reopen. Work also autosaves in the browser.
+5. **Export**: STL for the slicer, and the project as `.json` to hand in or reopen. Work also autosaves in the browser.
 
 ## Levels and the coach
 
@@ -42,7 +42,9 @@ On first use a welcome screen asks how much the student knows and starts the mat
 
 | Part | Choice | Why |
 |---|---|---|
-| Geometry kernel | **OpenCascade** via `replicad` + `replicad-opencascadejs` (WASM, ~22 MB, cached by the browser) | Real B-rep: exact STEP, robust fillets/shell/booleans |
+| Geometry kernel | **Manifold** (`manifold-3d`, WASM, 0.6 MB / ~0.2 MB compressed) | Near-instant loading, very robust add/cut, typical rebuilds in 5–50 ms |
+| Faces & edges | Own topology layer (`topo.js`) that groups the triangle mesh into faces and edges | Enables picking, sketch-on-face and chamfers on a mesh kernel |
+| Shell | 2D slice-and-offset for parts with vertical walls (milliseconds); Manifold's 3D shrink as a slower fallback | Live editing stays fast |
 | Kernel thread | Web Worker | The UI stays responsive during rebuilds |
 | Sketch solver | Own small Levenberg–Marquardt solver + rank analysis (JS) | No dependency, gives DOF and over-constraint detection |
 | 3D view | three.js | Shaded mesh + B-rep edges, orbit/pan/zoom |
@@ -54,7 +56,14 @@ Picked edges and faces are remembered by their type, direction and *relative pos
 
 ## Hosting
 
-It is one static folder: `index.html`, `app.js`, `worker.js` and the `.wasm` file. It runs from claude.ai, GitHub Pages, a school web server or a USB stick behind any static server. Inside claude.ai, STL/STEP downloads arrive in one `.zip`, because the viewer only allows certain file types; hosted elsewhere, they download directly.
+It is one static folder: `index.html`, `app.js`, `worker.js` and the `.wasm` file (under 1.5 MB in total). It runs from GitHub Pages (live at everaertjan.github.io/plato-cad once Pages is switched on), claude.ai, a school web server or any static server. Inside claude.ai the STL arrives in a `.zip`, because the viewer only allows certain file types; hosted elsewhere it downloads directly.
+
+## Engine decision (v0.2)
+
+The first prototype used OpenCascade (exact B-rep, about 7 MB compressed). It was replaced by Manifold for near-instant loading. What changed:
+
+- **3D fillets were dropped.** Rounded vertical corners (the most common case) are now done in 2D on the Extrude/Box. Chamfers stay.
+- **STEP export was dropped for now.** The `.json` project carries the design intent instead. If STEP is wanted later, OpenCascade can be loaded only at export time.
 
 ## Roadmap
 
