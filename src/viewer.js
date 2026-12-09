@@ -20,20 +20,21 @@ void main(){
   vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
   vec3 L = normalize(vec3(-0.5, 0.6, 0.8));
   float light = 0.22 + 0.78 * max(dot(n, L), 0.0);
-  float dark = clamp((1.0 - light - 0.14) / 0.86, 0.0, 1.0) * 0.62;
+  // shadow-like: lit and half-lit faces stay clean, only faces turned away get tone
+  float dark = smoothstep(0.3, 0.95, 1.0 - light) * 0.8;
   if (dark < 0.03) { if (ghost > 0.5) discard; gl_FragColor = vec4(paper, 1.0); return; }
   vec2 p = gl_FragCoord.xy / cell; vec2 c = floor(p);
   float best = 1e9;
   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
     vec2 cc = c + vec2(float(i), float(j));
     vec2 o = vec2(hash(cc), hash(cc + 17.3)) * 0.7 + 0.15;
-    float r = sqrt(dark * (0.55 + 0.9 * hash(cc + 5.1))) * 0.42;
+    float r = sqrt(dark * (0.6 + 0.8 * hash(cc + 5.1))) * 0.3;
     best = min(best, length(p - (cc + o)) - r);
   }
   float aa = fwidth(p.x) * 0.75;
   float m = 1.0 - smoothstep(-aa, aa, best);
-  if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.3); return; }
-  gl_FragColor = vec4(mix(paper, ink, m * 0.85), 1.0);
+  if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.25); return; }
+  gl_FragColor = vec4(mix(paper, ink, m * 0.75), 1.0);
 }`;
 const cssColor = (expr) => { const el = document.createElement('i'); el.style.color = expr; el.style.display = 'none'; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return new THREE.Color(c); };
 
@@ -101,7 +102,7 @@ export class Viewer {
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
       const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
-        uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 4.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
+        uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 3.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
       grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
       grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.4 : 1 })));
