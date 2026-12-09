@@ -10,7 +10,32 @@ export const PLANE_BASIS = {
   XZ: { u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0], label: 'Front' },
   YZ: { u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0], label: 'Right' },
 };
-const BODY_COLORS = [0xf07a2a, 0x3a86d4, 0x4fa36b, 0xc2508f, 0x8a6bd1];
+// Stippled ink rendering: lit areas stay paper-white, shade becomes dots (denser = darker).
+const STIPPLE_VS = `varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const STIPPLE_FS = `
+uniform vec3 ink; uniform vec3 paper; uniform float ghost; uniform float cell; uniform float seed;
+varying vec3 vN;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + seed) * 43758.5453); }
+void main(){
+  vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+  vec3 L = normalize(vec3(-0.5, 0.6, 0.8));
+  float light = 0.22 + 0.78 * max(dot(n, L), 0.0);
+  float dark = clamp((1.0 - light - 0.12) / 0.88, 0.0, 1.0);
+  if (dark < 0.03) { if (ghost > 0.5) discard; gl_FragColor = vec4(paper, 1.0); return; }
+  vec2 p = gl_FragCoord.xy / cell; vec2 c = floor(p);
+  float best = 1e9;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+    vec2 cc = c + vec2(float(i), float(j));
+    vec2 o = vec2(hash(cc), hash(cc + 17.3)) * 0.7 + 0.15;
+    float r = sqrt(dark * (0.55 + 0.9 * hash(cc + 5.1))) * 0.5;
+    best = min(best, length(p - (cc + o)) - r);
+  }
+  float aa = fwidth(p.x) * 0.75;
+  float m = 1.0 - smoothstep(-aa, aa, best);
+  if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.35); return; }
+  gl_FragColor = vec4(mix(paper, ink, m), 1.0);
+}`;
+const cssColor = (expr) => { const el = document.createElement('i'); el.style.color = expr; el.style.display = 'none'; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return new THREE.Color(c); };
 
 export class Viewer {
   constructor(host) {
@@ -36,23 +61,28 @@ export class Viewer {
     this.theme(); this.initPicking();
     new ResizeObserver(() => this.resize()).observe(host);
     matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { this.theme(); this.render(); });
+    new MutationObserver(() => { this.theme(); this.render(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.resize();
   }
   theme() {
-    const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-    this.edgeColor = dark ? 0x0b0c0e : 0x22252a;
-    this.gridColors = dark ? [0x3a3f47, 0x2b2f35] : [0xbfc5cc, 0xdde1e5];
-    this.grid.children.forEach((l, i) => l.material.color.setHex(this.gridColors[i] ?? 0x888888));
-    this.models.traverse((o) => { if (o.isLineSegments) o.material.color.setHex(this.edgeColor); });
+    this.ink = cssColor('var(--ink)'); this.paper = cssColor('var(--bg)'); this.red = cssColor('var(--accent)'); this.faint = cssColor('var(--faint)'); this.mutedC = cssColor('var(--muted)');
+    this.edgeColor = this.ink.getHex();
+    this.grid.children.forEach((l) => { if (!l.isLine) return; l.material.color.copy(l.userData.role === 'major' ? this.faint : l.userData.role === 'axis' ? this.ink : this.mutedC); });
+    this.models.traverse((o) => { if (o.isLineSegments) o.material.color.copy(this.ink); if (o.material?.uniforms) { o.material.uniforms.ink.value.copy(this.ink); o.material.uniforms.paper.value.copy(this.paper); } });
+    this.overlay.children.forEach((o) => o.material.color.copy(this.red));
   }
   makeGrid() {
     const g = new THREE.Group();
     const mk = (step, ext) => { const pts = []; for (let i = -ext; i <= ext; i += step) { pts.push(i, -ext, 0, i, ext, 0, -ext, i, 0, ext, i, 0); } const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); return geo; };
-    g.add(new THREE.LineSegments(mk(50, 250), new THREE.LineBasicMaterial({ color: 0xbfc5cc })));
-    g.add(new THREE.LineSegments(mk(10, 250), new THREE.LineBasicMaterial({ color: 0xdde1e5 })));
-    g.children[1].position.z = -0.01;
-    const ax = (c, d) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, ...d], 3)); return new THREE.Line(geo, new THREE.LineBasicMaterial({ color: c })); };
-    g.add(ax(0xd2463c, [30, 0, 0])); g.add(ax(0x3f9a4a, [0, 30, 0])); g.add(ax(0x2f6fd6, [0, 0, 30]));
+    const maj = new THREE.LineSegments(mk(50, 250), new THREE.LineBasicMaterial({ color: 0xd4d4d4 })); maj.userData.role = 'major'; g.add(maj);
+    const min = new THREE.LineSegments(mk(10, 250), new THREE.LineDashedMaterial({ color: 0x9a9a9a, dashSize: 0.3, gapSize: 2.2 })); min.computeLineDistances(); min.position.z = -0.01; g.add(min);
+    const ax = (d, label) => {
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, ...d], 3));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x111111 })); line.userData.role = 'axis'; g.add(line);
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cx = cv.getContext('2d'); cx.font = '600 40px Inter, system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#5a5a5a'; cx.fillText(label, 32, 34);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, sizeAttenuation: false })); sp.position.set(...d.map((v) => v * 1.12)); sp.scale.set(0.035, 0.035, 1); g.add(sp);
+    };
+    ax([30, 0, 0], 'X'); ax([0, 30, 0], 'Y'); ax([0, 0, 30], 'Z');
     return g;
   }
   resize() {
@@ -70,16 +100,17 @@ export class Viewer {
       geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
-      const mat = new THREE.MeshStandardMaterial({ color: BODY_COLORS[i % BODY_COLORS.length], roughness: 0.62, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, opacity: ghost ? 0.28 : 1, depthWrite: !ghost });
+      const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
+        uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 4.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
       grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
-      grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.45 : 1 })));
+      grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.4 : 1 })));
       grp.visible = !m.hidden;
       this.models.add(grp);
     });
     this.hover = null; this._hk = ''; this.drawHighlights(); this.render();
   }
-  setOverlayLines(segs3d, color = 0x1f6feb) {
+  setOverlayLines(segs3d, color = this.red?.getHex() ?? 0x8b0f17) {
     for (const c of [...this.overlay.children]) { c.geometry.dispose(); c.material.dispose(); this.overlay.remove(c); }
     if (!segs3d.length) return this.render();
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(segs3d, 3));
@@ -171,11 +202,11 @@ export class Viewer {
         for (let i = 0; i < fg.length; i += 3) if (fg[i + 2] === item.index) for (let k = fg[i]; k < fg[i] + fg[i + 1]; k++) idx.push(m.triangles[k]);
         if (!idx.length) return;
         const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3)); geo.setIndex(idx);
-        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide })); mesh.renderOrder = 25; this.hl.add(mesh);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthTest: false, side: THREE.DoubleSide })); mesh.renderOrder = 25; this.hl.add(mesh);
       }
     };
-    for (const p of this.picked || []) add(p, 0xf0641e, 5);
-    if (this.hover && this.pickMode) add(this.hover, 0x1f6feb, 4);
+    for (const p of this.picked || []) add(p, this.red.getHex(), 4.5);
+    if (this.hover && this.pickMode) add(this.hover, this.red.getHex(), 2.5);
     this.render();
   }
   render() {

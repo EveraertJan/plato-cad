@@ -252,7 +252,7 @@ function sketchStatus(st) {
   const errs = Object.values(st.dimErrors); if (errs.length) { el.innerHTML = `<span class="dot err"></span> A dimension has a problem: ${esc(errs[0])}`; return; }
   el.innerHTML = st.dof === 0
     ? '<span class="dot ok"></span> <b>Fully defined.</b> Every size and position is decided.'
-    : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="blue">blue</span> geometry can still move. Add dimensions or constraints.`;
+    : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="unsure">dotted</span> lines can still move. Add dimensions or constraints until they’re solid.`;
   app.sketchState = st;
 }
 function updateSketchToolbar() {
@@ -363,10 +363,10 @@ function renderProps() {
   let extra = '';
   if ((f.type === 'fillet' || f.type === 'chamfer') && f.edges === 'pick') {
     const n = (f.picks || []).length; const picking = app.pick?.fid === f.id;
-    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked` : 'No edges picked yet.'} ${picking ? 'Picked edges are orange.' : ''}</p>`;
+    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked` : 'No edges picked yet.'} ${picking ? 'Picked edges are red.' : ''}</p>`;
   }
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
-  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="blue">${st.dof} free</b>`}</p>`; }
+  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
     ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}${r?.note ? `<p class="muted">${esc(r.note)}</p>` : ''}
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;

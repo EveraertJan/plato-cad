@@ -336,10 +336,12 @@ export class SketchEditor {
     // grid
     const step = this.step(); const major = step * 5;
     const u0 = this.view.cx - w / 2 / this.view.scale, u1 = this.view.cx + w / 2 / this.view.scale, v0 = this.view.cy - h / 2 / this.view.scale, v1 = this.view.cy + h / 2 / this.view.scale;
-    let minor = '', maj = '';
-    for (let u = Math.ceil(u0 / step) * step; u <= u1; u += step) { const x = this.toScreen(u, 0)[0].toFixed(1); const m = Math.abs(u / major - Math.round(u / major)) < 1e-6; (m ? (maj += `M${x} 0V${h}`) : (minor += `M${x} 0V${h}`)); }
-    for (let v = Math.ceil(v0 / step) * step; v <= v1; v += step) { const y = this.toScreen(0, v)[1].toFixed(1); const m = Math.abs(v / major - Math.round(v / major)) < 1e-6; (m ? (maj += `M0 ${y}H${w}`) : (minor += `M0 ${y}H${w}`)); }
-    out.push(`<path class="g-min" d="${minor}"/><path class="g-maj" d="${maj}"/>`);
+    // engineer's paper: a dot at every grid crossing, thin rules every 5th line
+    let minor = '', maj = ''; const stepPx = step * this.view.scale;
+    for (let u = Math.ceil(u0 / step) * step; u <= u1; u += step) { const x = this.toScreen(u, 0)[0].toFixed(1); minor += `M${x} 0V${h}`; if (Math.abs(u / major - Math.round(u / major)) < 1e-6) maj += `M${x} 0V${h}`; }
+    for (let v = Math.ceil(v0 / step) * step; v <= v1; v += step) { const y = this.toScreen(0, v)[1].toFixed(1); if (Math.abs(v / major - Math.round(v / major)) < 1e-6) maj += `M0 ${y}H${w}`; }
+    const yTop = this.toScreen(0, Math.floor(v1 / step) * step)[1];
+    out.push(`<path class="g-maj" d="${maj}"/><path class="g-min" d="${minor}" stroke-dasharray="0.01 ${stepPx.toFixed(3)}" stroke-dashoffset="${(stepPx - yTop).toFixed(3)}"/>`);
     const [ox, oy] = this.toScreen(0, 0);
     out.push(`<path class="axis-u" d="M0 ${oy}H${w}"/><path class="axis-v" d="M${ox} 0V${h}"/>`);
     if (this.outline?.length) { let d = ''; for (let i = 0; i < this.outline.length; i += 4) { const [a, b] = this.toScreen(this.outline[i], this.outline[i + 1]); const [c, e] = this.toScreen(this.outline[i + 2], this.outline[i + 3]); d += `M${a.toFixed(1)} ${b.toFixed(1)}L${c.toFixed(1)} ${e.toFixed(1)}`; } out.push(`<path class="face-outline" d="${d}"/>`); }
