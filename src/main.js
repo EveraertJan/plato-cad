@@ -319,6 +319,7 @@ function showSelectedSketch() {
 
 function renderParams() {
   const box = $('#params');
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && box.querySelectorAll('.prm').length === app.doc.params.length) return; // don't steal focus while typing
   box.innerHTML = app.doc.params.map((p, i) => {
     const err = app.paramErrors[p.name]; const val = app.scope[p.name];
     return `<div class="prm" data-i="${i}"><input class="pn" value="${esc(p.name)}" aria-label="Parameter name" spellcheck="false"><span class="eq">=</span><input class="pe" value="${esc(p.expr)}" aria-label="Value of ${esc(p.name)}" spellcheck="false"><span class="pv ${err ? 'err' : ''}" title="${esc(err || '')}">${err ? '!' : (String(p.expr).trim() === fmt(val) ? 'mm' : fmt(val))}</span><button class="ib" data-del="${i}" title="Remove">✕</button></div>`;
@@ -335,7 +336,8 @@ $('#params').addEventListener('input', (e) => {
   rebuild(); store.set('plato.doc', app.doc); checkLesson();
   if (app.mode === 'sketch') { editor.solve(); editor.render(); }
 });
-$('#params').addEventListener('change', () => { if (paramSnap) { pushUndo(paramSnap); paramSnap = null; } changed(); });
+$('#params').addEventListener('change', () => { if (paramSnap) { pushUndo(paramSnap); paramSnap = null; } setTimeout(() => changed(), 0); });
+$('#params').addEventListener('focusout', () => setTimeout(() => { if (!$('#params').contains(document.activeElement)) renderParams(); }, 0));
 $('#params').addEventListener('click', (e) => { const d = e.target.closest('[data-del]'); if (d) mutate(() => app.doc.params.splice(+d.dataset.del, 1)); });
 $('#add-param').addEventListener('click', () => {
   let n = 1; const names = ['width', 'depth', 'height', 'wall']; let name = names.find((x) => !app.doc.params.some((p) => p.name === x));
@@ -346,8 +348,14 @@ $('#add-param').addEventListener('click', () => {
 
 function renderProps() {
   const box = $('#props'); const f = app.doc.features.find((x) => x.id === app.selectedId);
-  if (!f) { box.innerHTML = `<div class="empty-props"><p class="big">Pick a step in the History to change it, or add a new one.</p><p>Every step remembers its sizes. Change an early step and everything after it rebuilds.</p></div>`; return; }
+  if (!f) { box.dataset.fid = ''; box.innerHTML = `<div class="empty-props"><p class="big">Pick a step in the History to change it, or add a new one.</p><p>Every step remembers its sizes. Change an early step and everything after it rebuilds.</p></div>`; return; }
   const t = TYPES[f.type]; const r = app.results[f.id];
+  const status = `${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}${r?.note ? `<p class="muted">${esc(r.note)}</p>` : ''}`;
+  // While someone is typing in this panel, never replace the inputs (that drops focus and closes a tablet keyboard):
+  // only refresh the status line.
+  const ae = document.activeElement;
+  if (box.dataset.fid === f.id && ae && box.contains(ae) && ae.tagName === 'INPUT' && ae.type !== 'checkbox') { const st = $('#prop-status'); if (st) st.innerHTML = status; return; }
+  box.dataset.fid = f.id;
   const idx = app.doc.features.indexOf(f);
   const field = (fd) => {
     if (fd.min && app.level < fd.min) return '';
@@ -372,7 +380,7 @@ function renderProps() {
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
   if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
-    ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}${r?.note ? `<p class="muted">${esc(r.note)}</p>` : ''}
+    <div id="prop-status">${status}</div>
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
   $('#edit-sketch')?.addEventListener('click', () => enterSketch(f.id));
   $('#pick-edges')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('edge', f.id)));
@@ -393,7 +401,9 @@ $('#props').addEventListener('input', (e) => {
   pushUndo(propSnap); propSnap = null; changed(); renderProps();
   if (k === 'plane' || k === 'offset') showSelectedSketch();
 });
-$('#props').addEventListener('change', (e) => { if (propSnap && e.target.tagName === 'INPUT') { pushUndo(propSnap); propSnap = null; changed(); } });
+// 'change' fires while focus is moving to the next field: let it land first, then refresh
+$('#props').addEventListener('change', (e) => { if (propSnap && e.target.tagName === 'INPUT') { pushUndo(propSnap); propSnap = null; setTimeout(() => changed(), 0); } });
+$('#props').addEventListener('focusout', () => setTimeout(() => { if (!$('#props').contains(document.activeElement)) renderProps(); }, 0));
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('.seg button[data-k]'); if (!b) return;
   const f = app.doc.features.find((x) => x.id === app.selectedId);
