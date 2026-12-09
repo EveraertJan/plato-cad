@@ -36,6 +36,16 @@ void main(){
   if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.25); return; }
   gl_FragColor = vec4(mix(paper, ink, m * 0.75), 1.0);
 }`;
+// Thin silhouette outline: back faces pushed outward by a fixed number of pixels (inverted hull)
+const HULL_VS = `uniform float thickness; uniform vec2 resolution;
+void main(){
+  vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 cn = projectionMatrix * vec4(normalMatrix * normal, 0.0);
+  vec2 dir = cn.xy; float l = length(dir); dir = l > 1e-6 ? dir / l : vec2(0.0);
+  clip.xy += dir * thickness * 2.0 / resolution * clip.w;
+  gl_Position = clip;
+}`;
+const HULL_FS = `uniform vec3 ink; uniform float opacity; void main(){ gl_FragColor = vec4(ink, opacity); }`;
 const cssColor = (expr) => { const el = document.createElement('i'); el.style.color = expr; el.style.display = 'none'; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return new THREE.Color(c); };
 
 export class Viewer {
@@ -69,7 +79,7 @@ export class Viewer {
     this.ink = cssColor('var(--ink)'); this.paper = cssColor('var(--bg)'); this.hlColor = cssColor('var(--hl)'); this.faint = cssColor('var(--faint)'); this.mutedC = cssColor('var(--muted)');
     this.edgeColor = this.ink.getHex();
     this.grid.children.forEach((l) => { if (!l.isLine) return; l.material.color.copy(l.userData.role === 'major' ? this.faint : l.userData.role === 'axis' ? this.ink : this.mutedC); });
-    this.models.traverse((o) => { if (o.isLineSegments) o.material.color.copy(this.ink); if (o.material?.uniforms) { o.material.uniforms.ink.value.copy(this.ink); o.material.uniforms.paper.value.copy(this.paper); } });
+    this.models.traverse((o) => { if (o.isLineSegments) o.material.color.copy(this.ink); if (o.material?.uniforms) { o.material.uniforms.ink?.value.copy(this.ink); o.material.uniforms.paper?.value.copy(this.paper); } });
     this.overlay.children.forEach((o) => o.material.color.copy(this.hlColor));
   }
   makeGrid() {
@@ -90,6 +100,7 @@ export class Viewer {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h, false); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px';
     this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
+    const pr = this.renderer.getPixelRatio(); this.models?.traverse((o) => { if (o.userData.hull) o.material.uniforms.resolution.value.set(w * pr, h * pr); });
     this.onResize?.(w, h);
     this.render();
   }
@@ -104,6 +115,11 @@ export class Viewer {
       const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
         uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 3.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
       grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
+      const pr = this.renderer.getPixelRatio();
+      const hull = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HULL_VS, fragmentShader: HULL_FS, side: THREE.BackSide, transparent: ghost,
+        uniforms: { ink: { value: this.ink.clone() }, opacity: { value: ghost ? 0.4 : 1 }, thickness: { value: 1.1 * pr }, resolution: { value: new THREE.Vector2(this.host.clientWidth * pr, this.host.clientHeight * pr) } } }));
+      hull.userData.hull = true; hull.renderOrder = -1; grp.add(hull);
+      if (ghost) { const depth = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); depth.renderOrder = -2; grp.add(depth); }
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
       grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.4 : 1 })));
       grp.visible = !m.hidden;
