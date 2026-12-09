@@ -47,6 +47,7 @@ const SK_TOOLS = [
   { id: 'line', label: 'Line', key: 'L', min: 2, tip: 'Click point by point. Click an existing point (or press Esc) to stop.' },
   { id: 'rect', label: 'Rectangle', key: 'R', min: 1, tip: 'Click two opposite corners. Start on the origin to anchor it.' },
   { id: 'circle', label: 'Circle', key: 'C', min: 2, tip: 'Click the center, then click on the edge.' },
+  { id: 'polygon', label: 'Polygon', key: 'P', min: 2, tip: 'Click the center, then a corner. Size it with Dimension: the dashed circle sets the corner-to-corner size; two opposite sides give the size across flats (an M3 nut is 5.5 mm across flats; add about 0.3 mm for a nut trap).' },
 ];
 const SK_CONS = [
   { id: 'coincident', label: 'Coincident', min: 2, need: 'two points, a point + a line, or two circles', tip: 'Makes points touch (or a point lie on a line / circle).' },
@@ -257,6 +258,7 @@ function sketchStatus(st) {
 function updateSketchToolbar() {
   if (app.mode !== 'sketch') return;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === editor.tool));
+  const sw = $('#sk-sides-wrap'); if (sw) sw.hidden = editor.tool !== 'polygon';
   document.querySelectorAll('[data-cons]').forEach((b) => { b.disabled = !editor.plan(b.dataset.cons); });
   $('#sk-dim').disabled = !editor.dimPlan() && !(editor.selection().constraints.length === 1);
   $('#sk-del').disabled = editor.sel.size === 0;
@@ -489,7 +491,8 @@ function renderAddButtons() {
 }
 $('#add').addEventListener('click', (e) => { const b = e.target.closest('[data-add]'); if (b) addFeature(b.dataset.add); });
 function renderSketchToolbar() {
-  $('#sk-tools').innerHTML = SK_TOOLS.filter((t) => t.min <= app.level).map((t) => `<button class="tb" data-tool="${t.id}" title="${t.tip} (${t.key})">${t.label}</button>`).join('');
+  $('#sk-tools').innerHTML = SK_TOOLS.filter((t) => t.min <= app.level).map((t) => `<button class="tb" data-tool="${t.id}" title="${t.tip} (${t.key})">${t.label}</button>`).join('') + `<label class="sides" id="sk-sides-wrap" hidden>Sides <input id="sk-sides" type="number" min="3" max="12" step="1" value="${editor.polySides || 6}" aria-label="Number of sides"></label>`;
+  $('#sk-sides').oninput = (e) => { const n = Math.round(+e.target.value); if (n >= 3 && n <= 12) { editor.polySides = n; editor.render(); } };
   $('#sk-cons').innerHTML = SK_CONS.filter((c) => c.min <= app.level).map((c) => `<button class="tb" data-cons="${c.id}" title="${c.tip} Select ${c.need}.">${c.label}</button>`).join('');
   updateSketchToolbar();
 }

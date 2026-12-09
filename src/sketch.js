@@ -166,6 +166,21 @@ export class SketchEditor {
       const L = ids.map((p, i) => { const id = this.newId('l'); this.sk.lines.push({ id, p1: p, p2: ids[(i + 1) % 4] }); return id; });
       auto.push({ type: 'horizontal', refs: [L[0]] }, { type: 'vertical', refs: [L[1]] }, { type: 'horizontal', refs: [L[2]] }, { type: 'vertical', refs: [L[3]] });
       this.draft = null;
+    } else if (d.tool === 'polygon') {
+      const n = Math.max(3, Math.min(12, Math.round(this.polySides || 6)));
+      const [cx, cy] = d.start; const R = Math.hypot(pos[0] - cx, pos[1] - cy); const a0 = Math.atan2(pos[1] - cy, pos[0] - cx);
+      if (R < 1e-6) return;
+      const c = this.addPoint(d.start, d.startId); const cid = this.newId('c');
+      this.sk.circles.push({ id: cid, c, r: R, construction: true });
+      const ids = []; for (let i = 0; i < n; i++) { const a = a0 + (i * 2 * Math.PI) / n; ids.push(this.addPoint([cx + R * Math.cos(a), cy + R * Math.sin(a)], i === 0 ? snapId : null)); }
+      const L = ids.map((p, i) => { const id = this.newId('l'); this.sk.lines.push({ id, p1: p, p2: ids[(i + 1) % n] }); return id; });
+      // exact by construction, so these are added directly: corners on the circle, all sides equal
+      ids.forEach((p) => this.sk.constraints.push({ id: this.newId('k'), type: 'onCircle', refs: [p, cid], grp: cid }));
+      L.slice(1).forEach((l) => this.sk.constraints.push({ id: this.newId('k'), type: 'equal', refs: [L[0], l], grp: cid }));
+      // level the side closest to horizontal, so a hexagon sits flat
+      let best = -1, bd = 4; L.forEach((l, i) => { const a = this.pt(ids[i]), b = this.pt(ids[(i + 1) % n]); const ang = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); const dev = Math.min(ang, Math.abs(180 - ang)); if (dev < bd) { bd = dev; best = i; } });
+      if (best >= 0) auto.push({ type: 'horizontal', refs: [L[best]] });
+      this.draft = null;
     } else if (d.tool === 'circle') {
       const c = this.addPoint(d.start, d.startId); const id = this.newId('c');
       this.sk.circles.push({ id, c, r: Math.hypot(pos[0] - d.start[0], pos[1] - d.start[1]) });
@@ -299,7 +314,8 @@ export class SketchEditor {
     const used = new Set([ORIGIN]); sk.lines.forEach((l) => { used.add(l.p1); used.add(l.p2); }); sk.circles.forEach((c) => used.add(c.c));
     sk.points = sk.points.filter((p) => (used.has(p.id) || p.ref) && !delPts.has(p.id));
     const alive = new Set([...sk.points.map((p) => p.id), ...sk.lines.map((l) => l.id), ...sk.circles.map((c) => c.id)]);
-    const delK = new Set(s.constraints);
+    const delK = new Set(s.constraints); const delG = new Set(sk.constraints.filter((c) => delK.has(c.id) && c.grp).map((c) => c.grp));
+    sk.constraints.forEach((c) => { if (c.grp && delG.has(c.grp)) delK.add(c.id); });
     sk.constraints = sk.constraints.filter((c) => !delK.has(c.id) && c.refs.every((r) => alive.has(r)));
     this.sel.clear(); this.history(snap); this.emitSel(); this.solve(); this.onChange('delete'); this.render();
     return true;
@@ -334,7 +350,16 @@ export class SketchEditor {
     this.glyphBoxes = [];
     const ctr = sk.points.reduce((a, p) => [a[0] + p.x / sk.points.length, a[1] + p.y / sk.points.length], [0, 0]);
     const perLine = new Map(); const perPoint = new Map();
+    const groups = new Set();
     for (const c of sk.constraints) {
+      if (c.grp) { // a regular polygon shows one tag instead of a dozen
+        if (groups.has(c.grp)) continue; groups.add(c.grp);
+        const ci = sk.circles.find((x) => x.id === c.grp); if (!ci) continue; const [px, py] = S(this.pt(ci.c)); const n = sk.constraints.filter((x) => x.grp === c.grp && x.type === 'onCircle').length;
+        const key = 'k:' + c.id; const extra = (this.sel.has(key) ? ' sel' : '') + (this.hover === key ? ' hov' : '');
+        this.glyphBoxes.push({ id: c.id, x: px + 16, y: py + 16, w: 26, h: 16 });
+        out.push(`<g class="glyph${extra}"><title>Regular polygon: ${n} equal sides, corners on the dashed circle</title><rect x="${px + 3}" y="${py + 8}" width="26" height="16" rx="4"/><text x="${px + 16}" y="${py + 20}">⬡${n}</text></g>`);
+        continue;
+      }
       const info = CONSTRAINT_INFO[c.type]; const key = 'k:' + c.id; const selC = this.sel.has(key) ? ' sel' : ''; const hovC = this.hover === key ? ' hov' : '';
       if (info.dim) { out.push(this.renderDim(c, ctr, selC + hovC)); continue; }
       // glyph anchor
@@ -368,7 +393,12 @@ export class SketchEditor {
       if (d.tool === 'line') out.push(`<line class="draft" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
       if (d.tool === 'rect') out.push(`<rect class="draft" x="${Math.min(x1, x2)}" y="${Math.min(y1, y2)}" width="${Math.abs(x2 - x1)}" height="${Math.abs(y2 - y1)}"/>`);
       if (d.tool === 'circle') out.push(`<circle class="draft" cx="${x1}" cy="${y1}" r="${Math.hypot(x2 - x1, y2 - y1)}"/>`);
-      const len = d.tool === 'circle' ? `⌀ ${fmt(2 * Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]))}` : d.tool === 'rect' ? `${fmt(Math.abs(d.cur[0] - d.start[0]))} × ${fmt(Math.abs(d.cur[1] - d.start[1]))}` : fmt(Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]));
+      if (d.tool === 'polygon') {
+        const n = Math.max(3, Math.min(12, Math.round(this.polySides || 6))); const R = Math.hypot(x2 - x1, y2 - y1); const a0 = Math.atan2(y2 - y1, x2 - x1);
+        const pts = Array.from({ length: n }, (_, i) => `${x1 + R * Math.cos(a0 + (i * 2 * Math.PI) / n)},${y1 + R * Math.sin(a0 + (i * 2 * Math.PI) / n)}`).join(' ');
+        out.push(`<circle class="draft" cx="${x1}" cy="${y1}" r="${R}" opacity=".4"/><polygon class="draft" points="${pts}"/>`);
+      }
+      const len = d.tool === 'polygon' ? `${Math.max(3, Math.min(12, Math.round(this.polySides || 6)))} sides · corner ⌀ ${fmt(2 * Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]))}` : d.tool === 'circle' ? `⌀ ${fmt(2 * Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]))}` : d.tool === 'rect' ? `${fmt(Math.abs(d.cur[0] - d.start[0]))} × ${fmt(Math.abs(d.cur[1] - d.start[1]))}` : fmt(Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]));
       out.push(`<text class="draft-t" x="${x2 + 12}" y="${y2 - 10}">${len}</text>`);
     }
     this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
