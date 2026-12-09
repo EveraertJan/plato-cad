@@ -2,10 +2,8 @@
   "name": "plato-cad",
   "version": "1.0.0",
   "description": "Browser-based parametric CAD for students",
-  "scripts": {},
   "keywords": [],
   "author": "",
-  "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",
     "manifold-3d": "^4.0.0",
