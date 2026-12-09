@@ -1,0 +1,15 @@
+{
+  "name": "plato-cad",
+  "version": "1.0.0",
+  "description": "Browser-based parametric CAD for students",
+  "scripts": {},
+  "keywords": [],
+  "author": "",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "replicad": "^1.2.1",
+    "replicad-opencascadejs": "^1.2.1",
+    "three": "^0.187.0"
+  },
+  "type": "module"
+}

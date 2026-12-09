@@ -1,0 +1,185 @@
+// three.js viewport: shaded bodies + edges, grid, orbit; orthographic sketch camera.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+
+export const PLANE_BASIS = {
+  XY: { u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1], label: 'Top' },
+  XZ: { u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0], label: 'Front' },
+  YZ: { u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0], label: 'Right' },
+};
+const BODY_COLORS = [0xf07a2a, 0x3a86d4, 0x4fa36b, 0xc2508f, 0x8a6bd1];
+
+export class Viewer {
+  constructor(host) {
+    this.host = host;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    host.appendChild(this.renderer.domElement);
+    this.scene = new THREE.Scene();
+    this.persp = new THREE.PerspectiveCamera(35, 1, 0.5, 20000);
+    this.persp.up.set(0, 0, 1);
+    this.persp.position.set(160, -200, 140);
+    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 20000);
+    this.camera = this.persp;
+    this.controls = new OrbitControls(this.persp, this.renderer.domElement);
+    this.controls.enableDamping = false;
+    this.controls.screenSpacePanning = true;
+    this.controls.addEventListener('change', () => this.render());
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.6, -1, 1.4); this.persp.add(sun); this.scene.add(this.persp);
+    this.models = new THREE.Group(); this.scene.add(this.models);
+    this.overlay = new THREE.Group(); this.scene.add(this.overlay);
+    this.grid = this.makeGrid(); this.scene.add(this.grid);
+    this.theme(); this.initPicking();
+    new ResizeObserver(() => this.resize()).observe(host);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { this.theme(); this.render(); });
+    this.resize();
+  }
+  theme() {
+    const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    this.edgeColor = dark ? 0x0b0c0e : 0x22252a;
+    this.gridColors = dark ? [0x3a3f47, 0x2b2f35] : [0xbfc5cc, 0xdde1e5];
+    this.grid.children.forEach((l, i) => l.material.color.setHex(this.gridColors[i] ?? 0x888888));
+    this.models.traverse((o) => { if (o.isLineSegments) o.material.color.setHex(this.edgeColor); });
+  }
+  makeGrid() {
+    const g = new THREE.Group();
+    const mk = (step, ext) => { const pts = []; for (let i = -ext; i <= ext; i += step) { pts.push(i, -ext, 0, i, ext, 0, -ext, i, 0, ext, i, 0); } const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); return geo; };
+    g.add(new THREE.LineSegments(mk(50, 250), new THREE.LineBasicMaterial({ color: 0xbfc5cc })));
+    g.add(new THREE.LineSegments(mk(10, 250), new THREE.LineBasicMaterial({ color: 0xdde1e5 })));
+    g.children[1].position.z = -0.01;
+    const ax = (c, d) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, ...d], 3)); return new THREE.Line(geo, new THREE.LineBasicMaterial({ color: c })); };
+    g.add(ax(0xd2463c, [30, 0, 0])); g.add(ax(0x3f9a4a, [0, 30, 0])); g.add(ax(0x2f6fd6, [0, 0, 30]));
+    return g;
+  }
+  resize() {
+    const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    this.renderer.setSize(w, h, false); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px';
+    this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
+    this.onResize?.(w, h);
+    this.render();
+  }
+  setMeshes(meshes, { ghost = false } = {}) {
+    for (const c of [...this.models.children]) { c.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); this.models.remove(c); }
+    meshes.forEach((m, i) => {
+      const grp = new THREE.Group(); grp.userData.name = m.name;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
+      geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
+      const mat = new THREE.MeshStandardMaterial({ color: BODY_COLORS[i % BODY_COLORS.length], roughness: 0.62, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, opacity: ghost ? 0.28 : 1, depthWrite: !ghost });
+      grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
+      const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
+      grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.45 : 1 })));
+      grp.visible = !m.hidden;
+      this.models.add(grp);
+    });
+    this.hover = null; this._hk = ''; this.drawHighlights(); this.render();
+  }
+  setOverlayLines(segs3d, color = 0x1f6feb) {
+    for (const c of [...this.overlay.children]) { c.geometry.dispose(); c.material.dispose(); this.overlay.remove(c); }
+    if (!segs3d.length) return this.render();
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(segs3d, 3));
+    const l = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthTest: false })); l.renderOrder = 10;
+    this.overlay.add(l); this.render();
+  }
+  bounds() {
+    const b = new THREE.Box3(); this.models.children.forEach((g) => { if (g.visible) b.expandByObject(g); });
+    return b.isEmpty() ? new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 30)) : b;
+  }
+  view(dir = 'iso') {
+    const b = this.bounds(); const c = b.getCenter(new THREE.Vector3()); const r = Math.max(20, b.getSize(new THREE.Vector3()).length() / 2);
+    const dirs = { iso: [1, -1.25, 0.9], top: [0, -0.0001, 1], front: [0, -1, 0], right: [1, 0, 0] };
+    const d = new THREE.Vector3(...dirs[dir]).normalize();
+    const dist = r / Math.sin((this.persp.fov * Math.PI) / 360) * 1.45;
+    this.persp.position.copy(c).addScaledVector(d, dist); this.controls.target.copy(c); this.persp.lookAt(c); this.controls.update(); this.render();
+  }
+  // Sketch mode: an orthographic camera looking straight at the plane. view = {cx, cy, scale}
+  setSketchCamera(frame, view) {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    const U = new THREE.Vector3(...frame.x), V = new THREE.Vector3(...frame.y), N = new THREE.Vector3(...frame.n);
+    const center = new THREE.Vector3(...frame.o).addScaledVector(U, view.cx).addScaledVector(V, view.cy);
+    const o = this.ortho; o.left = -w / 2 / view.scale; o.right = w / 2 / view.scale; o.top = h / 2 / view.scale; o.bottom = -h / 2 / view.scale;
+    o.position.copy(center).addScaledVector(N, 4000); o.up.copy(V); o.lookAt(center); o.near = 1; o.far = 9000; o.updateProjectionMatrix();
+    this.camera = o; this.controls.enabled = false; this.grid.visible = false; this.render();
+  }
+  exitSketchCamera() { this.camera = this.persp; this.controls.enabled = true; this.grid.visible = true; this.render(); }
+  // ---- picking -------------------------------------------------------------
+  initPicking() {
+    this.hl = new THREE.Group(); this.hl.renderOrder = 20; this.scene.add(this.hl);
+    this.ray = new THREE.Raycaster();
+    const el = this.renderer.domElement; let down = null;
+    el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    el.addEventListener('pointermove', (e) => { if (!this.pickMode || e.buttons) return; const h = this.pickAt(e); const k = h ? h.body + ':' + h.index : ''; if (k !== this._hk) { this._hk = k; this.hover = h; this.drawHighlights(); el.style.cursor = h ? 'pointer' : ''; } });
+    el.addEventListener('pointerup', (e) => { if (!this.pickMode || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return; const h = this.pickAt(e); if (h) this.onPick?.(h); });
+    el.addEventListener('dblclick', (e) => { if (this.pickMode || this.camera !== this.persp) return; const h = this.pickAt(e, 'face'); if (h) this.onFaceDbl?.(h); });
+  }
+  setPickMode(mode) { this.pickMode = mode; this.hover = null; this._hk = ''; this.renderer.domElement.style.cursor = ''; this.drawHighlights(); }
+  setPicked(list) { this.picked = list; this.drawHighlights(); } // [{body, index}]
+  pickAt(e, mode = this.pickMode) {
+    const r = this.renderer.domElement.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
+    if (mode === 'face') {
+      this.ray.setFromCamera(new THREE.Vector2((mx / r.width) * 2 - 1, -(my / r.height) * 2 + 1), this.camera);
+      const meshes = this.models.children.filter((g) => g.visible).map((g) => g.children[0]);
+      const hit = this.ray.intersectObjects(meshes, false)[0]; if (!hit) return null;
+      const g = hit.object.parent; const m = g.userData.data; const ti = hit.faceIndex * 3; const fg = m.faceGroups;
+      for (let i = 0; i < fg.length; i += 3) if (ti >= fg[i] && ti < fg[i] + fg[i + 1]) { const idx = fg[i + 2]; if (!m.faceInfo[idx]?.normal) return null; return { kind: 'face', body: m.name, index: idx }; }
+      return null;
+    }
+    // edges: nearest segment on screen
+    const v = new THREE.Vector3(); const proj = (x, y, z) => { v.set(x, y, z).project(this.camera); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height, v.z]; };
+    let best = null, bd = 9;
+    // depth test against the face under the cursor so hidden edges are not picked
+    this.ray.setFromCamera(new THREE.Vector2((mx / r.width) * 2 - 1, -(my / r.height) * 2 + 1), this.camera);
+    const meshes = this.models.children.filter((g) => g.visible).map((g) => g.children[0]);
+    const front = this.ray.intersectObjects(meshes, false)[0]; const frontD = front ? front.distance : Infinity;
+    for (const g of this.models.children) {
+      if (!g.visible) continue; const m = g.userData.data; const L = m.lines; const eg = m.edgeGroups;
+      for (let gi = 0; gi < eg.length; gi += 3) {
+        for (let k = eg[gi]; k < eg[gi] + eg[gi + 1] - 1; k += 2) {
+          const a = proj(L[k * 3], L[k * 3 + 1], L[k * 3 + 2]), b = proj(L[k * 3 + 3], L[k * 3 + 4], L[k * 3 + 5]);
+          const dx = b[0] - a[0], dy = b[1] - a[1]; const l2 = dx * dx + dy * dy || 1e-9; const t = Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / l2));
+          const d = Math.hypot(a[0] + t * dx - mx, a[1] + t * dy - my);
+          if (d < bd) {
+            const p = new THREE.Vector3(L[k * 3] + t * (L[k * 3 + 3] - L[k * 3]), L[k * 3 + 1] + t * (L[k * 3 + 4] - L[k * 3 + 1]), L[k * 3 + 2] + t * (L[k * 3 + 5] - L[k * 3 + 2]));
+            const dist = p.distanceTo(this.camera.position);
+            if (dist <= frontD + Math.max(1, frontD * 0.02)) { bd = d; best = { kind: 'edge', body: m.name, index: eg[gi + 2] }; }
+          }
+        }
+      }
+    }
+    return best;
+  }
+  drawHighlights() {
+    if (!this.hl) return;
+    for (const c of [...this.hl.children]) { c.geometry.dispose(); c.material.dispose(); this.hl.remove(c); }
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    const add = (item, color, width) => {
+      const g = this.models.children.find((x) => x.userData.name === item.body); if (!g) return; const m = g.userData.data;
+      if (item.kind === 'edge') {
+        const eg = m.edgeGroups; const pts = [];
+        for (let i = 0; i < eg.length; i += 3) if (eg[i + 2] === item.index) for (let k = eg[i]; k < eg[i] + eg[i + 1]; k++) pts.push(m.lines[k * 3], m.lines[k * 3 + 1], m.lines[k * 3 + 2]);
+        if (!pts.length) return;
+        const geo = new LineSegmentsGeometry(); geo.setPositions(pts);
+        const mat = new LineMaterial({ color, linewidth: width, depthTest: false, transparent: true }); mat.resolution.set(w, h);
+        const l = new LineSegments2(geo, mat); l.renderOrder = 30; this.hl.add(l);
+      } else {
+        const fg = m.faceGroups; const idx = [];
+        for (let i = 0; i < fg.length; i += 3) if (fg[i + 2] === item.index) for (let k = fg[i]; k < fg[i] + fg[i + 1]; k++) idx.push(m.triangles[k]);
+        if (!idx.length) return;
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3)); geo.setIndex(idx);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide })); mesh.renderOrder = 25; this.hl.add(mesh);
+      }
+    };
+    for (const p of this.picked || []) add(p, 0xf0641e, 5);
+    if (this.hover && this.pickMode) add(this.hover, 0x1f6feb, 4);
+    this.render();
+  }
+  render() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => { this._raf = 0; this.renderer.render(this.scene, this.camera); });
+  }
+}

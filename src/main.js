@@ -1,0 +1,568 @@
+import { Viewer, PLANE_BASIS } from './viewer.js';
+import { SketchEditor } from './sketch.js';
+import { emptySketch, solveSketch } from './solver.js';
+import { evalParams, evaluate } from './expr.js';
+import { LESSONS } from './lessons.js';
+import { makeZip } from './zip.js';
+import { matchEdges, makeEdgeRef, makeFaceRef, frameFromFace } from './match.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (v) => (Math.round(v * 100) / 100).toString();
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } } };
+
+const TYPES = {
+  sketch: { label: 'Sketch', icon: '✎', min: 1, help: 'A flat drawing on a plane. Everything starts here.' },
+  extrude: { label: 'Extrude', icon: '⇡', min: 1, help: 'Gives a closed sketch thickness: add material or cut it away.' },
+  box: { label: 'Box', icon: '▣', min: 2, help: 'A quick block, no sketch needed.' },
+  cylinder: { label: 'Cylinder', icon: '◉', min: 2, help: 'A quick round post or hole.' },
+  fillet: { label: 'Fillet', icon: '◜', min: 2, help: 'Rounds edges. Nicer to hold, stronger when printed.' },
+  shell: { label: 'Shell', icon: '◫', min: 2, help: 'Hollows out a body with an even wall. Great for enclosures.' },
+  chamfer: { label: 'Chamfer', icon: '◸', min: 3, help: 'Cuts edges at 45°. Prints well on the bottom edge.' },
+};
+const DEFAULTS = {
+  sketch: () => ({ plane: 'XY', offset: '0', sketch: emptySketch() }),
+  extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false }),
+  box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add' }),
+  cylinder: () => ({ d: '10', h: '20', x: '0', y: '0', z: '0', mode: 'add' }),
+  shell: () => ({ thickness: '2', open: 'top', body: 'last' }),
+  fillet: () => ({ radius: '2', edges: 'vertical', body: 'last' }),
+  chamfer: () => ({ radius: '1', edges: 'top', body: 'last' }),
+};
+const EDGE_OPTS = [['pick', 'Pick in 3D', 2], ['vertical', 'Vertical'], ['top', 'Top'], ['bottom', 'Bottom'], ['all', 'All']];
+const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New body', 3]];
+const FIELDS = {
+  sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 }],
+  extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
+    { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' }],
+  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
+  cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
+  shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
+  fillet: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
+  chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
+};
+const SK_TOOLS = [
+  { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.' },
+  { id: 'line', label: 'Line', key: 'L', min: 2, tip: 'Click point by point. Click an existing point (or press Esc) to stop.' },
+  { id: 'rect', label: 'Rectangle', key: 'R', min: 1, tip: 'Click two opposite corners. Start on the origin to anchor it.' },
+  { id: 'circle', label: 'Circle', key: 'C', min: 2, tip: 'Click the center, then click on the edge.' },
+];
+const SK_CONS = [
+  { id: 'coincident', label: 'Coincident', min: 2, need: 'two points, a point + a line, or two circles', tip: 'Makes points touch (or a point lie on a line / circle).' },
+  { id: 'horizontal', label: 'Horizontal', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines level.' },
+  { id: 'vertical', label: 'Vertical', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines straight up.' },
+  { id: 'equal', label: 'Equal', min: 2, need: 'two or more lines, or circles', tip: 'Same length (or same size circles).' },
+  { id: 'midpoint', label: 'Midpoint', min: 2, need: 'a point and a line', tip: 'Puts a point in the middle of a line. Great for centering.' },
+  { id: 'parallel', label: 'Parallel', min: 3, need: 'two lines', tip: 'Lines point the same way.' },
+  { id: 'perpendicular', label: 'Perpendicular', min: 3, need: 'two lines', tip: 'Lines meet at 90°.' },
+  { id: 'fix', label: 'Fix', min: 3, need: 'points', tip: 'Pins points where they are now.' },
+];
+
+// ------------------------------------------------------------------------------------------
+const app = {
+  doc: null, level: store.get('plato.level', 0), selectedId: null, mode: '3d', results: {}, meshes: [], scope: {}, paramErrors: {},
+  undo: [], redo: [], flags: { dragged: false, exported: false }, lesson: store.get('plato.lesson', null), done: store.get('plato.done', []),
+};
+const blankDoc = () => ({ version: 1, name: 'My part', params: [], features: [] });
+app.doc = store.get('plato.doc', null) || blankDoc();
+
+let viewer;
+try { viewer = new Viewer($('#view3d')); 
+  viewer.onPick = (h) => onPick(h);
+  viewer.onFaceDbl = (h) => { if (app.level >= 2 && app.mode === '3d' && !app.pick) sketchOnFace(null, h); };
+}
+catch {
+  const noop = () => {}; viewer = { controls: {}, models: { children: [] }, setMeshes: noop, setOverlayLines: noop, view: noop, setSketchCamera: noop, exitSketchCamera: noop, render: noop, setPickMode: noop, setPicked: noop };
+  $('#view3d').innerHTML = '<div class="nogl">The 3D view needs WebGL, which this browser has turned off. Sketching, building and exporting still work.</div>';
+}
+const svg = $('#sketch');
+const editor = new SketchEditor({
+  svg, host: $('#viewport'), viewer, popover: $('#popover'),
+  getScope: () => app.scope,
+  getFrame: (f) => frameFor(f),
+  beforeChange: (skJson) => { const d = JSON.parse(JSON.stringify(app.doc)); const f = d.features.find((x) => x.id === editor.feature.id); f.sketch = JSON.parse(skJson); pushUndo(JSON.stringify(d)); },
+  onChange: () => { changed(); },
+  onStatus: (st) => { sketchStatus(st); },
+  onSelection: () => updateSketchToolbar(),
+  toast,
+});
+viewer.onResize = () => { if (app.mode === 'sketch') { editor.camera(); editor.render(); } };
+
+// ---------------------------------------------------------------- worker
+const worker = new Worker(new URL('./worker.js', location.href), { type: 'module' });
+let buildId = 0, lastApplied = 0, engineReady = false; const pending = new Map();
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  if (m.type === 'progress') { const pct = Math.round((m.loaded / m.total) * 100); $('#load-bar').style.width = pct + '%'; $('#load-txt').textContent = `Loading the geometry engine… ${(m.loaded / 1e6).toFixed(1)} of ${(m.total / 1e6).toFixed(1)} MB`; }
+  else if (m.type === 'ready') { engineReady = true; $('#loading').hidden = true; rebuild(true); }
+  else if (m.type === 'built') { if (m.id < lastApplied) return; lastApplied = m.id; applyBuild(m); }
+  else if (m.type === 'exported') { pending.get(m.id)?.resolve(m.buf); pending.delete(m.id); }
+  else if (m.type === 'fatal') { if (pending.has(m.id)) { pending.get(m.id).reject(new Error(m.error)); pending.delete(m.id); } else { $('#load-txt').textContent = 'The geometry engine failed to load: ' + m.error; } }
+};
+worker.onerror = (e) => { $('#load-txt').textContent = 'The geometry engine failed to start. ' + (e.message || ''); };
+worker.postMessage({ type: 'init', wasmUrl: new URL('./kernel.wasm', location.href).href });
+
+let rebuildTimer = 0;
+function rebuild(now = false) {
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(() => {
+    if (!engineReady) return;
+    const doc = JSON.parse(JSON.stringify(app.doc));
+    if (app.mode === 'sketch') doc.rollback = doc.features.findIndex((f) => f.id === editor.feature.id) + 1;
+    if (app.pick) doc.rollback = doc.features.findIndex((f) => f.id === app.pick.fid);
+    $('#busy').hidden = false;
+    worker.postMessage({ type: 'build', id: ++buildId, doc });
+  }, now ? 0 : 180);
+}
+function applyBuild(m) {
+  if (m.id === buildId) $('#busy').hidden = true;
+  app.results = Object.fromEntries(m.results.map((r) => [r.id, r]));
+  app.meshes = m.meshes; app.buildMs = m.ms;
+  const hidden = new Set(app.doc.hiddenBodies || []); m.meshes.forEach((x) => { x.hidden = hidden.has(x.name); });
+  viewer.setMeshes(m.meshes, { ghost: app.mode === 'sketch' });
+  if (!app.fitted && m.meshes.length) { app.fitted = true; viewer.view('iso'); }
+  syncRefs(m.results);
+  if (app.pick?.kind === 'edge') viewer.setPicked(currentPicks());
+  if (app.enterAfterBuild) { const id = app.enterAfterBuild; app.enterAfterBuild = null; if (app.results[id]?.state === 'ok') enterSketch(id); }
+  if (app.mode === 'sketch' && editor.feature) { editor.outline = app.results[editor.feature.id]?.outline || null; editor.camera(); editor.render(); }
+  renderHistory(); renderProps(); renderBodies(); statusBar(); checkLesson(); showSelectedSketch();
+}
+const NAMED = { XY: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] }, XZ: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], n: [0, -1, 0] }, YZ: { o: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], n: [1, 0, 0] } };
+function frameFor(f) {
+  const r = app.results[f.id]; if (r?.frame) return r.frame;
+  let base = f.plane === 'face' ? f.face?.frame : NAMED[f.plane || 'XY']; base = base || NAMED.XY;
+  let off = 0; try { off = evaluate(f.offset || 0, app.scope); } catch { /* */ }
+  return { ...base, o: base.o.map((v, k) => v + base.n[k] * off) };
+}
+// face reference points come back from the kernel; store them so the sketch can use them
+function syncRefs(results) {
+  for (const r of results) {
+    if (!r.refPts) continue; const f = app.doc.features.find((x) => x.id === r.id); if (!f) continue;
+    const cur = f.sketch.points.filter((p) => p.ref);
+    const same = cur.length === r.refPts.length && r.refPts.every((q) => cur.some((p) => p.id === q.id && Math.abs(p.x - q.x) < 1e-7 && Math.abs(p.y - q.y) < 1e-7));
+    if (same) continue;
+    if (app.mode === 'sketch' && editor.feature?.id === f.id) {
+      // update in place so the editor keeps its object
+      f.sketch.points = [...f.sketch.points.filter((p) => !p.ref), ...r.refPts.map((q) => ({ ...q }))]; editor.solve(); editor.render();
+    } else f.sketch.points = [...f.sketch.points.filter((p) => !p.ref), ...r.refPts.map((q) => ({ ...q }))];
+    store.set('plato.doc', app.doc);
+  }
+}
+// ---------------------------------------------------------------- picking edges / faces in 3D
+function bodyMesh(f) { const name = !f.body || f.body === 'last' ? app.meshes[app.meshes.length - 1]?.name : f.body; return app.meshes.find((m) => m.name === name); }
+function currentPicks() {
+  const f = app.doc.features.find((x) => x.id === app.pick?.fid); if (!f) return [];
+  const m = bodyMesh(f); if (!m) return [];
+  return matchEdges(f.picks || [], m.edgeInfo, m.bounds).filter((i) => i >= 0).map((index) => ({ kind: 'edge', body: m.name, index }));
+}
+function startPick(kind, fid) {
+  if (app.mode === 'sketch') exitSketch();
+  app.pick = { kind, fid }; app.selectedId = fid; viewer.setPickMode(kind); viewer.setPicked([]);
+  document.body.classList.add('picking');
+  $('#pick-txt').innerHTML = kind === 'edge' ? '<b>Click edges</b> to pick them. Click again to un-pick. Spin the view with drag.' : '<b>Click a flat face</b> of your part to sketch on it.';
+  $('#pick-done').textContent = kind === 'edge' ? 'Done' : 'Cancel';
+  rebuild(true); renderProps(); renderHistory();
+}
+function stopPick() {
+  if (!app.pick) return; app.pick = null; viewer.setPickMode(null); viewer.setPicked([]); document.body.classList.remove('picking'); rebuild(true); renderProps(); renderHistory();
+}
+function onPick(h) {
+  if (!app.pick) return; const f = app.doc.features.find((x) => x.id === app.pick.fid); if (!f) return stopPick();
+  const m = app.meshes.find((x) => x.name === h.body); if (!m) return;
+  if (app.pick.kind === 'edge') {
+    const info = m.edgeInfo[h.index]; if (!info) return;
+    mutate(() => {
+      if (bodyMesh(f)?.name !== m.name) { f.body = m.name; f.picks = []; }
+      f.picks = f.picks || [];
+      const idx = matchEdges(f.picks, m.edgeInfo, m.bounds); const at = idx.indexOf(h.index);
+      if (at >= 0) f.picks.splice(at, 1); else f.picks.push(makeEdgeRef(info, m.bounds));
+    });
+    viewer.setPicked(currentPicks()); renderProps();
+  } else sketchOnFace(f, h);
+}
+function detachRefs(sk) { // turn face reference points into normal points (used when the sketch moves to another plane)
+  sk.points.forEach((p) => { if (p.ref) { delete p.ref; p.wasRef = true; } });
+  sk.constraints = sk.constraints.filter((c) => !c.refs.some((r) => sk.points.find((p) => p.id === r)?.wasRef));
+  sk.points = sk.points.filter((p) => !p.wasRef || sk.lines.some((l) => l.p1 === p.id || l.p2 === p.id) || sk.circles.some((c) => c.c === p.id));
+  sk.points.forEach((p) => delete p.wasRef);
+}
+function sketchOnFace(f, h) {
+  const m = app.meshes.find((x) => x.name === h.body); const info = m?.faceInfo[h.index]; if (!info?.normal) return;
+  if (!f) { // double-clicked a face: new sketch at the end
+    app.selectedId = app.doc.features[app.doc.features.length - 1]?.id || null;
+    const nf = { id: newFid(), type: 'sketch', name: nextName('sketch'), ...DEFAULTS.sketch() };
+    mutate(() => { app.doc.features.push(nf); app.selectedId = nf.id; }); f = nf;
+  }
+  mutate(() => { f.plane = 'face'; f.offset = '0'; f.face = { body: m.name, ...makeFaceRef(info, m.bounds), frame: frameFromFace(info.center, info.normal) }; detachRefs(f.sketch); });
+  app.enterAfterBuild = f.id; stopPick(); toast('Sketching on the face. Its corners show as small squares you can snap and dimension to.', 'info');
+}
+$('#pick-done').onclick = () => stopPick();
+
+// ---------------------------------------------------------------- state changes
+function pushUndo(json) { app.undo.push(json); if (app.undo.length > 80) app.undo.shift(); app.redo = []; }
+function mutate(fn) { pushUndo(JSON.stringify(app.doc)); fn(); changed(); }
+let saveTimer = 0;
+function changed({ rebuildNow = false } = {}) {
+  const { scope, errors } = evalParams(app.doc.params); app.scope = scope; app.paramErrors = errors;
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set('plato.doc', app.doc), 300);
+  rebuild(rebuildNow); renderHistory(); renderParams(); checkLesson();
+  if (app.mode === 'sketch') updateSketchToolbar();
+}
+function restore(json) {
+  app.doc = JSON.parse(json);
+  if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.solve(); editor.render(); } else exitSketch(); }
+  changed(); renderProps();
+}
+function doUndo() { if (!app.undo.length) return; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); }
+function doRedo() { if (!app.redo.length) return; app.undo.push(JSON.stringify(app.doc)); restore(app.redo.pop()); }
+
+const newFid = () => 'f' + Math.random().toString(36).slice(2, 8);
+function addFeature(type) {
+  if (app.mode === 'sketch') exitSketch();
+  const f = { id: newFid(), type, name: nextName(type), ...DEFAULTS[type]() };
+  const idx = app.selectedId ? app.doc.features.findIndex((x) => x.id === app.selectedId) + 1 : app.doc.features.length;
+  if (type === 'extrude') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; }
+  mutate(() => { app.doc.features.splice(idx, 0, f); app.selectedId = f.id; });
+  renderProps();
+  if (type === 'sketch') enterSketch(f.id);
+}
+function nextName(type) { let n = 1; while (app.doc.features.some((f) => f.name === `${TYPES[type].label} ${n}`)) n++; return `${TYPES[type].label} ${n}`; }
+
+// ---------------------------------------------------------------- sketch mode
+function enterSketch(id) {
+  const f = app.doc.features.find((x) => x.id === id); if (!f) return;
+  if (app.pick) { app.pick = null; viewer.setPickMode(null); viewer.setPicked([]); document.body.classList.remove('picking'); }
+  app.mode = 'sketch'; app.selectedId = id; document.body.classList.add('sketching');
+  $('#sk-name').textContent = sketchTitle(f); editor.outline = app.results[f.id]?.outline || null;
+  editor.open(f); viewer.setOverlayLines([]); rebuild(true); updateSketchToolbar(); renderHistory(); renderProps(); checkLesson();
+}
+function sketchTitle(f) { return f.name + ' · ' + (f.plane === 'face' ? 'on a face' : PLANE_BASIS[f.plane || 'XY'].label + ' plane'); }
+function exitSketch() {
+  if (app.mode !== 'sketch') return;
+  app.mode = '3d'; document.body.classList.remove('sketching'); editor.close(); viewer.exitSketchCamera();
+  rebuild(true); renderHistory(); renderProps(); statusBar(); checkLesson();
+}
+function sketchStatus(st) {
+  const el = $('#status-main');
+  if (!st) return;
+  if (!st.ok) { el.innerHTML = '<span class="dot err"></span> The constraints disagree with each other. Undo the last change or delete a constraint.'; return; }
+  if (editor.feature && !editor.feature.sketch.lines.length && !editor.feature.sketch.circles.length) { el.innerHTML = '<span class="dot free"></span> Empty sketch. Pick a drawing tool in the toolbar above.'; app.sketchState = st; return; }
+  const errs = Object.values(st.dimErrors); if (errs.length) { el.innerHTML = `<span class="dot err"></span> A dimension has a problem: ${esc(errs[0])}`; return; }
+  el.innerHTML = st.dof === 0
+    ? '<span class="dot ok"></span> <b>Fully defined.</b> Every size and position is decided.'
+    : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="blue">blue</span> geometry can still move. Add dimensions or constraints.`;
+  app.sketchState = st;
+}
+function updateSketchToolbar() {
+  if (app.mode !== 'sketch') return;
+  document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === editor.tool));
+  document.querySelectorAll('[data-cons]').forEach((b) => { b.disabled = !editor.plan(b.dataset.cons); });
+  $('#sk-dim').disabled = !editor.dimPlan() && !(editor.selection().constraints.length === 1);
+  $('#sk-del').disabled = editor.sel.size === 0;
+  const s = editor.selection(); const parts = [];
+  if (s.points.length) parts.push(`${s.points.length} point${s.points.length > 1 ? 's' : ''}`);
+  if (s.lines.length) parts.push(`${s.lines.length} line${s.lines.length > 1 ? 's' : ''}`);
+  if (s.circles.length) parts.push(`${s.circles.length} circle${s.circles.length > 1 ? 's' : ''}`);
+  if (s.constraints.length) parts.push(`${s.constraints.length} constraint${s.constraints.length > 1 ? 's' : ''}`);
+  const tool = SK_TOOLS.find((t) => t.id === editor.tool);
+  let hint = tool.tip;
+  if (editor.tool === 'select' && parts.length) {
+    const can = [...(editor.dimPlan() ? ['Dimension'] : []), ...SK_CONS.filter((c) => c.min <= app.level && editor.plan(c.id)).map((c) => c.label)];
+    hint = `Selected ${parts.join(', ')}. ` + (can.length ? `You can use: ${can.join(', ')}.` : 'Nothing fits this selection; click again to deselect.') + ' Press Delete to remove.';
+  }
+  $('#sk-hint').textContent = hint;
+}
+
+// ---------------------------------------------------------------- rendering: history, params, props
+function renderHistory() {
+  const list = $('#history');
+  if (!app.doc.features.length) { list.innerHTML = '<li class="empty">Nothing yet. Start with <b>＋ Sketch</b>.</li>'; return; }
+  list.innerHTML = app.doc.features.map((f, i) => {
+    const r = app.results[f.id]; const t = TYPES[f.type];
+    let note = '';
+    if (r?.state === 'error') note = `<div class="note err">${esc(r.error)}</div>`;
+    else if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
+    const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
+    return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
+      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === app.doc.features.length - 1 ? 'disabled' : ''}>↓</button><button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
+  }).join('');
+}
+$('#history').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-id]'); if (!li) return; const id = li.dataset.id; const act = e.target.closest('[data-act]')?.dataset.act;
+  const i = app.doc.features.findIndex((f) => f.id === id);
+  if (act === 'del') { if (app.mode === 'sketch' && editor.feature.id === id) exitSketch(); mutate(() => { app.doc.features.splice(i, 1); if (app.selectedId === id) app.selectedId = null; }); renderProps(); return; }
+  if (act === 'up' || act === 'down') { const j = act === 'up' ? i - 1 : i + 1; mutate(() => { const a = app.doc.features; [a[i], a[j]] = [a[j], a[i]]; }); return; }
+  if (act === 'sup') { mutate(() => { app.doc.features[i].suppressed = !app.doc.features[i].suppressed; }); return; }
+  if (app.mode === 'sketch' && editor.feature.id !== id) exitSketch();
+  if (app.pick && app.pick.fid !== id) stopPick();
+  app.selectedId = id; renderHistory(); renderProps(); showSelectedSketch();
+  if (e.detail === 2 && app.doc.features[i]?.type === 'sketch') enterSketch(id);
+});
+
+function showSelectedSketch() {
+  const f = app.doc.features.find((x) => x.id === app.selectedId);
+  if (!f || f.type !== 'sketch' || app.mode === 'sketch' || app.pick) { viewer.setOverlayLines([]); return; }
+  const F = frameFor(f);
+  const P = (x, y) => [0, 1, 2].map((k) => F.o[k] + F.x[k] * x + F.y[k] * y);
+  const segs = []; const pt = (id) => f.sketch.points.find((p) => p.id === id);
+  for (const l of f.sketch.lines) { const a = pt(l.p1), b = pt(l.p2); segs.push(...P(a.x, a.y), ...P(b.x, b.y)); }
+  for (const c of f.sketch.circles) { const ctr = pt(c.c); for (let i = 0; i < 48; i++) { const a1 = (i / 48) * Math.PI * 2, a2 = ((i + 1) / 48) * Math.PI * 2; segs.push(...P(ctr.x + c.r * Math.cos(a1), ctr.y + c.r * Math.sin(a1)), ...P(ctr.x + c.r * Math.cos(a2), ctr.y + c.r * Math.sin(a2))); } }
+  viewer.setOverlayLines(segs);
+}
+
+function renderParams() {
+  const box = $('#params');
+  box.innerHTML = app.doc.params.map((p, i) => {
+    const err = app.paramErrors[p.name]; const val = app.scope[p.name];
+    return `<div class="prm" data-i="${i}"><input class="pn" value="${esc(p.name)}" aria-label="Parameter name" spellcheck="false"><span class="eq">=</span><input class="pe" value="${esc(p.expr)}" aria-label="Value of ${esc(p.name)}" spellcheck="false"><span class="pv ${err ? 'err' : ''}" title="${esc(err || '')}">${err ? '!' : (String(p.expr).trim() === fmt(val) ? 'mm' : fmt(val))}</span><button class="ib" data-del="${i}" title="Remove">✕</button></div>`;
+  }).join('') || '<div class="empty">Named numbers you can use in any size, like <b>width</b> or <b>wall</b>.</div>';
+}
+let paramSnap = null;
+$('#params').addEventListener('input', (e) => {
+  const row = e.target.closest('.prm'); if (!row) return; const p = app.doc.params[+row.dataset.i];
+  if (!paramSnap) paramSnap = JSON.stringify(app.doc);
+  if (e.target.classList.contains('pn')) p.name = e.target.value.trim(); else p.expr = e.target.value;
+  const { scope, errors } = evalParams(app.doc.params); app.scope = scope; app.paramErrors = errors;
+  row.querySelector('.pv').textContent = errors[p.name] ? '!' : (String(p.expr).trim() === fmt(scope[p.name]) ? 'mm' : fmt(scope[p.name] ?? NaN));
+  row.querySelector('.pv').classList.toggle('err', !!errors[p.name]); row.querySelector('.pv').title = errors[p.name] || '';
+  rebuild(); store.set('plato.doc', app.doc); checkLesson();
+  if (app.mode === 'sketch') { editor.solve(); editor.render(); }
+});
+$('#params').addEventListener('change', () => { if (paramSnap) { pushUndo(paramSnap); paramSnap = null; } changed(); });
+$('#params').addEventListener('click', (e) => { const d = e.target.closest('[data-del]'); if (d) mutate(() => app.doc.params.splice(+d.dataset.del, 1)); });
+$('#add-param').addEventListener('click', () => {
+  let n = 1; const names = ['width', 'depth', 'height', 'wall']; let name = names.find((x) => !app.doc.params.some((p) => p.name === x));
+  while (!name) { name = 'p' + n; if (app.doc.params.some((p) => p.name === name)) { name = null; n++; } }
+  mutate(() => app.doc.params.push({ name, expr: '10' }));
+  const rows = document.querySelectorAll('#params .pn'); rows[rows.length - 1]?.select();
+});
+
+function renderProps() {
+  const box = $('#props'); const f = app.doc.features.find((x) => x.id === app.selectedId);
+  if (!f) { box.innerHTML = `<div class="empty-props"><p class="big">Pick a step in the History to change it, or add a new one.</p><p>Every step remembers its sizes. Change an early step and everything after it rebuilds.</p></div>`; return; }
+  const t = TYPES[f.type]; const r = app.results[f.id];
+  const idx = app.doc.features.indexOf(f);
+  const field = (fd) => {
+    if (fd.min && app.level < fd.min) return '';
+    if (fd.show && !fd.show(f)) return '';
+    const v = f[fd.k]; const id = 'fld-' + fd.k;
+    if (fd.kind === 'expr') {
+      let hint = ''; try { const n = evaluate(v, app.scope); hint = String(v).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (e) { hint = `<span class="err">${esc(e.message)}</span>`; }
+      return `<label class="fld" for="${id}"><span>${fd.label}</span><span class="inp"><input id="${id}" data-k="${fd.k}" value="${esc(v)}" spellcheck="false" autocomplete="off"><em>mm</em></span><small class="calc">${hint}</small></label>`;
+    }
+    if (fd.kind === 'seg') return `<div class="fld"><span>${fd.label}</span><div class="seg" role="group">${fd.opts.filter((o) => !o[2] || app.level >= o[2]).map(([val, lab]) => `<button type="button" data-k="${fd.k}" data-v="${val}" class="${v === val ? 'on' : ''}">${lab}</button>`).join('')}</div></div>`;
+    if (fd.kind === 'select') return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${fd.opts.map(([val, lab]) => `<option value="${val}" ${v === val ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>`;
+    if (fd.kind === 'check') return `<label class="chk"><input type="checkbox" data-k="${fd.k}" ${v ? 'checked' : ''}> ${fd.label}</label>`;
+    if (fd.kind === 'sketch') { const sks = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch'); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${sks.length ? '' : '<option value="">(make a sketch first)</option>'}${sks.map((s) => `<option value="${s.id}" ${v === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`; }
+    if (fd.kind === 'body') { const names = app.meshes.map((m) => m.name); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">Latest body</option>${names.map((n) => `<option ${v === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`; }
+    return '';
+  };
+  let extra = '';
+  if ((f.type === 'fillet' || f.type === 'chamfer') && f.edges === 'pick') {
+    const n = (f.picks || []).length; const picking = app.pick?.fid === f.id;
+    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked` : 'No edges picked yet.'} ${picking ? 'Picked edges are orange.' : ''}</p>`;
+  }
+  if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
+  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="blue">${st.dof} free</b>`}</p>`; }
+  box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
+    ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}
+    <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
+  $('#edit-sketch')?.addEventListener('click', () => enterSketch(f.id));
+  $('#pick-edges')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('edge', f.id)));
+  $('#pick-face')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('face', f.id)));
+}
+let propSnap = null;
+$('#props').addEventListener('input', (e) => {
+  const f = app.doc.features.find((x) => x.id === app.selectedId); if (!f) return;
+  if (!propSnap) propSnap = JSON.stringify(app.doc);
+  if (e.target.classList.contains('fname')) { f.name = e.target.value; renderHistory(); store.set('plato.doc', app.doc); return; }
+  const k = e.target.dataset.k; if (!k) return;
+  f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
+    const calc = e.target.closest('.fld').querySelector('.calc');
+    try { const n = evaluate(e.target.value, app.scope); calc.innerHTML = String(e.target.value).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (err) { calc.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    rebuild(); store.set('plato.doc', app.doc); return;
+  }
+  pushUndo(propSnap); propSnap = null; changed(); renderProps();
+  if (k === 'plane' || k === 'offset') showSelectedSketch();
+});
+$('#props').addEventListener('change', (e) => { if (propSnap && e.target.tagName === 'INPUT') { pushUndo(propSnap); propSnap = null; changed(); } });
+$('#props').addEventListener('click', (e) => {
+  const b = e.target.closest('.seg button[data-k]'); if (!b) return;
+  const f = app.doc.features.find((x) => x.id === app.selectedId);
+  if (f.type === 'sketch' && b.dataset.k === 'plane' && b.dataset.v === 'face') { if (!app.meshes.length) { toast('There’s no solid yet to sketch on. Make a part first.', 'info'); return; } startPick('face', f.id); return; }
+  const wasFace = f.type === 'sketch' && f.plane === 'face';
+  mutate(() => {
+    f[b.dataset.k] = b.dataset.v; if (b.dataset.k === 'mode' && b.dataset.v !== 'cut') f.throughAll = false;
+    if (wasFace && b.dataset.k === 'plane') { delete f.face; detachRefs(f.sketch); }
+    if (f.type === 'extrude' && b.dataset.k === 'mode' && b.dataset.v === 'cut') { const sk = app.doc.features.find((x) => x.id === f.sketchId); if (sk?.plane === 'face' && f.direction === 'normal') f.direction = 'reverse'; }
+  });
+  if (b.dataset.k === 'edges' && b.dataset.v === 'pick') startPick('edge', f.id); else if (b.dataset.k === 'edges' && app.pick) stopPick();
+  renderProps();
+  if (f.type === 'sketch') { showSelectedSketch(); if (app.mode === 'sketch') { $('#sk-name').textContent = sketchTitle(f); editor.camera(); } }
+});
+
+function renderBodies() {
+  const box = $('#bodies'); const hidden = new Set(app.doc.hiddenBodies || []);
+  box.innerHTML = app.meshes.length ? app.meshes.map((m) => { const s = m.bounds; return `<li><label><input type="checkbox" data-body="${esc(m.name)}" ${hidden.has(m.name) ? '' : 'checked'}> ${esc(m.name)}</label><span class="muted">${fmt(s[1][0] - s[0][0])} × ${fmt(s[1][1] - s[0][1])} × ${fmt(s[1][2] - s[0][2])}</span></li>`; }).join('') : '<li class="empty">No bodies yet.</li>';
+}
+$('#bodies').addEventListener('change', (e) => {
+  const n = e.target.dataset.body; if (!n) return; const h = new Set(app.doc.hiddenBodies || []); e.target.checked ? h.delete(n) : h.add(n); app.doc.hiddenBodies = [...h];
+  app.meshes.forEach((m) => { m.hidden = h.has(m.name); }); viewer.models.children.forEach((g) => { g.visible = !h.has(g.userData.name); }); viewer.render(); store.set('plato.doc', app.doc);
+});
+
+function statusBar() {
+  if (app.mode === 'sketch') { sketchStatus(editor.status); return; }
+  const errs = app.doc.features.filter((f) => app.results[f.id]?.state === 'error');
+  const el = $('#status-main');
+  if (!engineReady) { el.textContent = 'Loading the geometry engine… you can already start sketching.'; return; }
+  if (errs.length) { el.innerHTML = `<span class="dot err"></span> “${esc(errs[0].name)}” has a problem: ${esc(app.results[errs[0].id].error)}`; return; }
+  if (!app.meshes.length) { el.textContent = 'No solid yet. Sketch a closed shape, then Extrude it.'; return; }
+  const b = app.meshes.reduce((a, m) => [[Math.min(a[0][0], m.bounds[0][0]), Math.min(a[0][1], m.bounds[0][1]), Math.min(a[0][2], m.bounds[0][2])], [Math.max(a[1][0], m.bounds[1][0]), Math.max(a[1][1], m.bounds[1][1]), Math.max(a[1][2], m.bounds[1][2])]], [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
+  el.innerHTML = `<span class="dot ok"></span> Size <b>${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])} mm</b> <span class="muted">(X × Y × Z) · rebuilt in ${Math.round(app.buildMs)} ms</span>`;
+}
+
+// ---------------------------------------------------------------- files
+const ALLOWED = new Set(['json', 'zip', 'txt']);
+const dlNS = typeof window.claude?.use === 'function' ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null);
+async function saveFile(name, blob) {
+  const ns = await Promise.race([dlNS, new Promise((r) => setTimeout(() => r(null), 5000))]);
+  if (ns) {
+    let fname = name, data = blob; const ext = name.split('.').pop().toLowerCase();
+    if (!ALLOWED.has(ext)) { data = makeZip([{ name, data: new Uint8Array(await blob.arrayBuffer()) }]); fname = name.replace(/\.[^.]+$/, '') + '-' + ext + '.zip'; }
+    try { await ns.save({ filename: fname, data }); toast(fname.endsWith('.zip') && ext !== 'zip' ? `Saved ${fname}. Unzip it to get the .${ext} file.` : `Saved ${fname}`, 'ok'); return true; }
+    catch (e) { if (e?.code !== 'declined') toast('Couldn’t save the file here: ' + (e?.message || e?.code || 'unknown'), 'warn'); return false; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Downloaded ${name}`, 'ok'); return true;
+}
+const safeName = () => (app.doc.name || 'part').trim().replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/\s+/g, '-').toLowerCase() || 'part';
+function exportCAD(format) {
+  closeMenus();
+  if (!engineReady) { toast('The geometry engine is still loading, one moment.', 'info'); return; }
+  if (!app.meshes.length) { toast('There’s no solid to export yet.', 'info'); return; }
+  const id = ++buildId + 1e6;
+  new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'export', id, format }); })
+    .then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
+    .catch((e) => toast('Export failed: ' + e.message, 'warn'));
+}
+$('#exp-stl').onclick = () => exportCAD('stl');
+$('#exp-step').onclick = () => exportCAD('step');
+$('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };
+$('#open-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try { const d = JSON.parse(await file.text()); if (!Array.isArray(d.features) || !Array.isArray(d.params)) throw new Error('This is not a Plato project file.'); exitSketch(); mutate(() => { delete d.app; app.doc = d; app.selectedId = null; }); app.fitted = false; renderProps(); toast(`Opened ${file.name}`, 'ok'); }
+  catch (err) { toast('Couldn’t open that file: ' + err.message, 'warn'); }
+});
+$('#btn-open').onclick = () => { closeMenus(); $('#open-file').click(); };
+$('#btn-new').onclick = async () => {
+  closeMenus();
+  const ok = !app.doc.features.length || await ask('Start a new part?', 'Your current part will be replaced. Undo can bring it back while this page stays open; use Save project to keep a copy.', [['cancel', 'Keep working'], ['ok', 'New part', 'primary']]) === 'ok';
+  if (!ok) return; exitSketch(); mutate(() => { app.doc = blankDoc(); app.selectedId = null; }); app.fitted = false; renderProps(); viewer.view('iso');
+};
+$('#docname').value = app.doc.name; $('#docname').oninput = (e) => { app.doc.name = e.target.value; store.set('plato.doc', app.doc); };
+
+// ---------------------------------------------------------------- UI helpers
+function toast(msg, kind = 'info') {
+  const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('#toasts').appendChild(t);
+  setTimeout(() => t.classList.add('out'), kind === 'warn' ? 5200 : 3200); setTimeout(() => t.remove(), kind === 'warn' ? 5600 : 3600);
+}
+function ask(title, body, buttons) {
+  return new Promise((resolve) => {
+    const d = $('#modal'); d.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="mt"><h2 id="mt">${title}</h2><div class="mb">${body}</div><div class="mbtn">${buttons.map(([v, l, c]) => `<button class="btn ${c || ''}" data-v="${v}">${l}</button>`).join('')}</div></div>`;
+    d.hidden = false; (d.querySelector('.mbtn .btn:last-child') || d.querySelector('[data-v]'))?.focus();
+    d.onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { d.hidden = true; resolve(b.dataset.v); } else if (e.target === d) { d.hidden = true; resolve('cancel'); } };
+  });
+}
+function closeMenus() { document.querySelectorAll('.menu').forEach((m) => { m.hidden = true; }); }
+document.querySelectorAll('[data-menu]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); const m = $('#' + b.dataset.menu); const was = m.hidden; closeMenus(); m.hidden = !was; }));
+document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) closeMenus(); });
+
+// ---------------------------------------------------------------- levels
+function setLevel(n) {
+  app.level = n; store.set('plato.level', n); document.body.dataset.level = n;
+  document.querySelectorAll('#level button').forEach((b) => b.classList.toggle('on', +b.dataset.l === n));
+  renderAddButtons(); renderSketchToolbar(); renderHistory(); renderProps();
+}
+function renderAddButtons() {
+  $('#add').innerHTML = Object.entries(TYPES).filter(([, t]) => t.min <= app.level).map(([k, t]) => `<button class="addb${k === 'sketch' ? ' main' : ''}" data-add="${k}" title="${t.help}"><span class="ico">${k === 'sketch' ? '＋' : t.icon}</span>${t.label}</button>`).join('');
+}
+$('#add').addEventListener('click', (e) => { const b = e.target.closest('[data-add]'); if (b) addFeature(b.dataset.add); });
+function renderSketchToolbar() {
+  $('#sk-tools').innerHTML = SK_TOOLS.filter((t) => t.min <= app.level).map((t) => `<button class="tb" data-tool="${t.id}" title="${t.tip} (${t.key})">${t.label}</button>`).join('');
+  $('#sk-cons').innerHTML = SK_CONS.filter((c) => c.min <= app.level).map((c) => `<button class="tb" data-cons="${c.id}" title="${c.tip} Select ${c.need}.">${c.label}</button>`).join('');
+  updateSketchToolbar();
+}
+$('#sk-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-tool]'); if (b) { editor.setTool(b.dataset.tool); updateSketchToolbar(); } });
+$('#sk-cons').addEventListener('click', (e) => { const b = e.target.closest('[data-cons]'); if (b) { editor.applyConstraint(b.dataset.cons); updateSketchToolbar(); } });
+$('#sk-dim').onclick = () => { const s = editor.selection(); if (s.constraints.length === 1 && !editor.dimPlan()) editor.dimension(s.constraints[0]); else editor.dimension(); };
+$('#sk-del').onclick = () => { editor.deleteSelection(); updateSketchToolbar(); };
+$('#sk-cst').onclick = () => editor.toggleConstruction();
+$('#sk-done').onclick = () => exitSketch();
+$('#sk-fit').onclick = () => editor.fit();
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => viewer.view(b.dataset.view)));
+$('#level').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (b) setLevel(+b.dataset.l); });
+$('#btn-undo').onclick = doUndo; $('#btn-redo').onclick = doRedo;
+
+document.addEventListener('keydown', (e) => {
+  const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (inField) return; e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { if (inField) return; e.preventDefault(); doRedo(); return; }
+  if (inField) return;
+  if (app.pick && e.key === 'Escape') { stopPick(); return; }
+  if (app.mode === 'sketch') {
+    if (e.key === 'Escape') { if (!$('#popover').hidden) { $('#popover').hidden = true; return; } if (!editor.cancel()) { editor.setTool('select'); } updateSketchToolbar(); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); editor.deleteSelection(); updateSketchToolbar(); return; }
+    const t = SK_TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase() && x.min <= app.level); if (t) { editor.setTool(t.id); updateSketchToolbar(); return; }
+    if (e.key.toLowerCase() === 'd') { $('#sk-dim').click(); e.preventDefault(); }
+    if (e.key === 'Enter') { const s = editor.selection(); if (s.constraints.length === 1) editor.dimension(s.constraints[0]); }
+  }
+});
+
+// ---------------------------------------------------------------- lessons / coach
+function lessonCtx() { return { doc: app.doc, mode: app.mode, sketchFeature: app.mode === 'sketch' ? editor.feature : null, status: app.mode === 'sketch' ? editor.status : null, results: app.results, scope: app.scope, flags: { ...app.flags, dragged: editor.dragged }, picking: !!app.pick }; }
+function startLesson(id) { app.lesson = { id, step: 0 }; store.set('plato.lesson', app.lesson); app.flags.exported = false; editor.dragged = false; $('#coach').hidden = false; $('#coach').classList.remove('min'); renderCoach(); checkLesson(); }
+function checkLesson() {
+  const L = app.lesson && LESSONS.find((x) => x.id === app.lesson.id); if (!L || app.lesson.finished) return;
+  let moved = false;
+  while (app.lesson.step < L.steps.length) {
+    let ok = false; try { ok = L.steps[app.lesson.step].check(lessonCtx()); } catch { ok = false; }
+    if (!ok) break; app.lesson.step++; moved = true;
+  }
+  if (app.lesson.step >= L.steps.length) { app.lesson.finished = true; if (!app.done.includes(L.id)) app.done.push(L.id); store.set('plato.done', app.done); if (L.unlocks > app.level) setLevel(L.unlocks); }
+  if (moved) { store.set('plato.lesson', app.lesson); renderCoach(true); }
+}
+function renderCoach(pulse = false) {
+  const c = $('#coach'); const L = app.lesson && LESSONS.find((x) => x.id === app.lesson.id);
+  if (!L) { c.hidden = true; return; }
+  c.hidden = false;
+  const i = app.lesson.step; const n = L.steps.length; const step = L.steps[i];
+  const dots = L.steps.map((_, k) => `<i class="${k < i ? 'd' : k === i ? 'c' : ''}"></i>`).join('');
+  const next = LESSONS[LESSONS.indexOf(L) + 1];
+  c.innerHTML = `<div class="ch"><b>${esc(L.title)}</b><span class="dots">${dots}</span><button class="ib" id="coach-min" title="Minimise">–</button><button class="ib" id="coach-x" title="Stop lesson">✕</button></div>
+    ${app.lesson.finished ? `<p>${L.done}</p><div class="cbtn">${next ? `<button class="btn primary" id="coach-next">Next lesson: ${esc(next.title)}</button>` : ''}<button class="btn" id="coach-close">Close</button></div>`
+    : `${i === 0 ? `<p class="intro">${L.intro}</p>` : ''}<p class="step"><span class="num">${i + 1}/${n}</span> ${step.text}</p><div class="cbtn"><button class="lnk" id="coach-skip">${step.skip ? 'Next' : 'Skip this step'}</button></div>`}`;
+  if (pulse) { c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
+  $('#coach-x').onclick = () => { app.lesson = null; store.set('plato.lesson', null); c.hidden = true; };
+  $('#coach-min').onclick = () => c.classList.toggle('min');
+  $('#coach-skip') && ($('#coach-skip').onclick = () => { app.lesson.step++; store.set('plato.lesson', app.lesson); if (app.lesson.step >= n) { app.lesson.finished = true; if (L.unlocks > app.level) setLevel(L.unlocks); } renderCoach(); checkLesson(); });
+  $('#coach-next') && ($('#coach-next').onclick = () => startLesson(next.id));
+  $('#coach-close') && ($('#coach-close').onclick = () => { app.lesson = null; store.set('plato.lesson', null); c.hidden = true; });
+}
+function lessonsMenu() {
+  $('#lessons-list').innerHTML = LESSONS.map((L) => `<button class="mi" data-lesson="${L.id}"><b>${esc(L.title)}</b>${app.done.includes(L.id) ? ' ✓' : ''}<small>Level ${L.level} · ${L.steps.length} steps</small></button>`).join('');
+}
+$('#lessons-list').addEventListener('click', (e) => { const b = e.target.closest('[data-lesson]'); if (!b) return; closeMenus(); const L = LESSONS.find((x) => x.id === b.dataset.lesson); if (app.level < L.level) setLevel(L.level); startLesson(L.id); });
+
+async function welcome() {
+  const v = await ask('Welcome to Plato', `<p>Design exact, printable parts the way engineers do: <b>sketch</b> a shape, <b>pin down its sizes</b>, then turn it into <b>3D</b>. Everything stays editable.</p><p>How much do you already know?</p>
+    <div class="levels"><button class="lv" data-v="1"><b>I’m new to this</b><span>Guided first lesson, only the basic tools.</span></button><button class="lv" data-v="2"><b>I know a little</b><span>Holes, hollow boxes, rounded edges, parameters.</span></button><button class="lv" data-v="3"><b>Show me everything</b><span>All tools and constraints.</span></button></div>`, []);
+  const n = +v || 1; setLevel(n); if (n === 1) startLesson('first-block'); if (n === 2) startLesson('enclosure');
+}
+
+// ---------------------------------------------------------------- boot
+const firstRun = !app.level;
+setLevel(app.level || 1); lessonsMenu();
+$('#btn-lessons').addEventListener('click', lessonsMenu, true);
+changed({ rebuildNow: true }); renderProps(); renderCoach(); statusBar();
+if (firstRun) welcome();
