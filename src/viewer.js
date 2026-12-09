@@ -145,7 +145,17 @@ export class Viewer {
     const el = this.renderer.domElement; let down = null;
     el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
     el.addEventListener('pointermove', (e) => { if (!this.pickMode || e.buttons) return; const h = this.pickAt(e); const k = h ? h.body + ':' + h.index : ''; if (k !== this._hk) { this._hk = k; this.hover = h; this.drawHighlights(); el.style.cursor = h ? 'pointer' : ''; } });
-    el.addEventListener('pointerup', (e) => { if (!this.pickMode || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return; const h = this.pickAt(e); if (h) this.onPick?.(h); });
+    let lastTap = null;
+    el.addEventListener('pointerup', (e) => {
+      const slop = e.pointerType === 'touch' ? 10 : 4;
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > slop) return;
+      if (this.pickMode) { const h = this.pickAt(e); if (h) this.onPick?.(h); return; }
+      if (e.pointerType !== 'touch') return;
+      // double-tap a face = double-click
+      const now = performance.now();
+      if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { lastTap = null; const h = this.pickAt(e, 'face'); if (h && this.camera === this.persp) this.onFaceDbl?.(h); }
+      else lastTap = { t: now, x: e.clientX, y: e.clientY };
+    });
     el.addEventListener('dblclick', (e) => { if (this.pickMode || this.camera !== this.persp) return; const h = this.pickAt(e, 'face'); if (h) this.onFaceDbl?.(h); });
   }
   setPickMode(mode) { this.pickMode = mode; this.hover = null; this._hk = ''; this.renderer.domElement.style.cursor = ''; this.drawHighlights(); }
@@ -162,7 +172,7 @@ export class Viewer {
     }
     // edges: nearest segment on screen
     const v = new THREE.Vector3(); const proj = (x, y, z) => { v.set(x, y, z).project(this.camera); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height, v.z]; };
-    let best = null, bd = 9;
+    let best = null, bd = e.pointerType === 'touch' ? 22 : 9;
     // depth test against the face under the cursor so hidden edges are not picked
     this.ray.setFromCamera(new THREE.Vector2((mx / r.width) * 2 - 1, -(my / r.height) * 2 + 1), this.camera);
     const meshes = this.models.children.filter((g) => g.visible).map((g) => g.children[0]);

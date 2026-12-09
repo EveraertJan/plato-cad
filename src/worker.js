@@ -47,9 +47,18 @@ function profile(sk, cornerR) {
   }
   return rounded(cs, cornerR);
 }
-function extrudeCS(cs, frame, shift, dist) {
-  const h = Math.abs(dist); const z0 = shift + (dist < 0 ? dist : 0);
-  return T(T(T(cs.extrude(h)).translate([0, 0, z0])).transform(mat(frame)));
+// taper: size of the far end as a fraction (1 = straight walls, 0 = a point), scaled around the profile's centre
+function taperedUp(cs, h, taper) {
+  if (Math.abs(taper - 1) < 1e-9) return T(cs.extrude(h));
+  const b = cs.bounds(); const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
+  return T(T(T(cs.translate([-c[0], -c[1]])).extrude(h, 0, 0, [taper, taper])).translate([c[0], c[1], 0]));
+}
+function extrudeCS(cs, frame, shift, dist, taper = 1, symmetric = false) {
+  let m;
+  if (symmetric && Math.abs(taper - 1) > 1e-9) { const half = taperedUp(cs, dist / 2, taper); m = T(half.add(T(half.mirror([0, 0, 1])))); }
+  else if (symmetric) m = T(T(cs.extrude(dist)).translate([0, 0, -dist / 2]));
+  else { m = taperedUp(cs, Math.abs(dist), taper); if (dist < 0) m = T(m.mirror([0, 0, 1])); m = T(m.translate([0, 0, shift])); }
+  return T(m.transform(mat(frame)));
 }
 
 // ---------------------------------------------------------------- face sketch helpers
@@ -277,9 +286,10 @@ export function build(doc) {
         const cr = f.corner ? v(f.corner, 'Round corners') : 0; if (cr < 0) throw new Error('Round corners can’t be negative');
         const cs = profile(s.sk, cr);
         if (cs.isEmpty()) throw new Error('The shape disappeared: the corner radius is too big for it.');
-        let shift = 0, dist = d;
-        if (f.direction === 'symmetric' || f.throughAll) shift = -d / 2; else if (f.direction === 'reverse') dist = -d;
-        addSolid(f, extrudeCS(cs, s.frame, shift, dist));
+        let taper = 1;
+        if (!f.throughAll && f.taper != null && String(f.taper).trim() !== '') { taper = v(f.taper, 'Top size') / 100; if (taper < 0) throw new Error('Top size can’t be negative'); if (taper > 10) throw new Error('Top size is too big (max 1000%)'); }
+        const sym = f.direction === 'symmetric' || f.throughAll;
+        addSolid(f, extrudeCS(cs, s.frame, 0, sym ? d : f.direction === 'reverse' ? -d : d, taper, sym));
         results.push({ id: f.id, state: 'ok' });
       } else if (f.type === 'box') {
         const sx = v(f.sx, 'Width'), sy = v(f.sy, 'Depth'), sz = v(f.sz, 'Height');

@@ -19,7 +19,7 @@ A parametric CAD tool that runs entirely in the browser, with no account and no 
    - Constraints: coincident, horizontal, vertical, parallel, perpendicular, equal, point-on-line, fix, plus dimensions (length, distance, horizontal/vertical distance, diameter).
    - Live **degrees-of-freedom** feedback: blue geometry is still free, black/white geometry is fully defined. A constraint that conflicts or repeats another is rejected with an explanation. This feedback is the core teaching moment.
 3. **Features** build up the history tree:
-   - Extrude: new body / add / cut; blind, symmetric, reversed or through-all; optional **round corners** (rounds the vertical corners of the profile)
+   - Extrude: new body / add / cut; blind, symmetric, reversed or through-all; optional **round corners** (rounds the vertical corners of the profile) and **taper** (far end at a % of the size: funnels, feet, pyramids, cones)
    - Box and Cylinder: quick primitives with position, Tinkercad-style (Box also has round corners)
    - Shell: hollow out a body with a wall thickness and an open face
    - Chamfer: on edges picked one by one in 3D, or on a whole group (vertical, top, bottom, all). Works on straight edges, hole and post rims (countersinks) and rounded outlines
@@ -34,9 +34,23 @@ The interface grows with the student instead of showing everything at once:
 |---|---|---|
 | 1 · First steps | Sketch, Rectangle, Dimension, Extrude | *Your first block*: draw, see blue = not defined, dimension until fully defined, extrude, change a size, export |
 | 2 · Making things | + Line, Circle, Coincident, Horizontal, Vertical, Equal, Midpoint, Box, Cylinder, Fillet, Shell, Cut, Parameters, sketch on a face, pick single edges | *A hollow enclosure*: parameters, fillet then shell, cable hole cut through all. *Sketch on a face, round one edge*: pocket in a top face, fillet one picked edge, resize and watch both follow |
-| 3 · Everything | + Parallel, Perpendicular, Fix, Construction, Chamfer, New body, plane offsets, reorder/suppress, bodies panel | — |
+| 3 · Everything | + Parallel, Perpendicular, Fix, Construction, New body, plane offsets, reorder/suppress, bodies panel | *A box you can screw shut*: bottom with screw posts, pilot holes and cable hole; a separate lid body with clearance holes and countersinks; all driven by parameters |
 
 On first use a welcome screen asks how much the student knows and starts the matching lesson. The coach card checks the student's actual work, not button clicks, and moves on automatically. Finishing a lesson unlocks the next level. A teacher can switch levels at any time.
+
+## Touch
+
+Tablets work alongside mouse and keyboard:
+- **3D view:** one finger orbits; pinch zooms; two fingers pan.
+- **Sketch view:** pinch zooms and pans.
+- **Drawing:** drag from start to end, with the shape visible while dragging (tapping start and end also works).
+- **Targets:** about 3× larger for fingers.
+- **Shortcuts:** double-tap stands in for double-click, and press-and-hold edits a dimension.
+- **Buttons:** taller on touch screens.
+
+## Look
+
+An ink technical drawing: thin black rules (1 px at most), stippled shading (the 3D model is drawn with a stipple shader), undecided sketch lines dotted and decided ones solid. Buttons are black; magenta appears only on selected lines.
 
 ## Architecture
 

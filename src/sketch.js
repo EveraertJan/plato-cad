@@ -13,9 +13,12 @@ export class SketchEditor {
     this.tool = 'select'; this.sel = new Set(); this.hover = null; this.draft = null; this.feature = null;
     this.drawnAny = false; this.dragged = false;
     const s = this.svg;
-    s.addEventListener('pointerdown', (e) => this.down(e));
-    s.addEventListener('pointermove', (e) => this.move(e));
-    s.addEventListener('pointerup', (e) => this.up(e));
+    this.ptrs = new Map(); this.tolPx = 9; this.lastTap = null;
+    s.addEventListener('pointerdown', (e) => this.pdown(e));
+    s.addEventListener('pointermove', (e) => this.pmove(e));
+    s.addEventListener('pointerup', (e) => this.pup(e));
+    s.addEventListener('pointercancel', (e) => this.pup(e, true));
+    s.addEventListener('contextmenu', (e) => e.preventDefault());
     s.addEventListener('dblclick', (e) => this.dbl(e));
     s.addEventListener('wheel', (e) => { e.preventDefault(); const [u, v] = this.toPlane(e); const k = Math.exp(-e.deltaY * 0.0015); this.zoomAt(u, v, k); }, { passive: false });
   }
@@ -50,11 +53,13 @@ export class SketchEditor {
   }
   // --- hit testing ---------------------------------------------------------
   hit(u, v, { pointsOnly = false, exclude = null } = {}) {
-    const tol = 9 / this.view.scale;
+    const tol = this.tolPx / this.view.scale;
     let best = null; let bd = tol;
     for (const p of this.sk.points) { if (p.id === exclude) continue; const d = Math.hypot(p.x - u, p.y - v); if (d < bd * 1.2) { bd = d; best = 'p:' + p.id; } }
     if (best || pointsOnly) return best;
-    for (const g of this.glyphBoxes || []) { const [sx, sy] = this.toScreen(u, v); if (Math.abs(sx - g.x) < g.w / 2 + 2 && Math.abs(sy - g.y) < g.h / 2 + 2) return 'k:' + g.id; }
+    // a constraint tag only wins if the pointer is nearer to it than to any line or circle
+    let glyph = null, gd = Infinity; const [sx, sy] = this.toScreen(u, v);
+    for (const g of this.glyphBoxes || []) { if (Math.abs(sx - g.x) < g.w / 2 + 2 && Math.abs(sy - g.y) < g.h / 2 + 2) { const d = Math.hypot(sx - g.x, sy - g.y); if (d < gd) { gd = d; glyph = 'k:' + g.id; } } }
     bd = tol;
     for (const l of this.sk.lines) {
       const a = this.pt(l.p1), b = this.pt(l.p2); const dx = b.x - a.x, dy = b.y - a.y; const L2 = dx * dx + dy * dy || 1e-9;
@@ -62,6 +67,7 @@ export class SketchEditor {
       if (d < bd) { bd = d; best = 'l:' + l.id; }
     }
     for (const c of this.sk.circles) { const p = this.pt(c.c); const d = Math.abs(Math.hypot(p.x - u, p.y - v) - c.r); if (d < bd) { bd = d; best = 'c:' + c.id; } }
+    if (glyph && (!best || gd < bd * this.view.scale)) return glyph;
     return best;
   }
   // --- pointer ---------------------------------------------------------------
@@ -88,6 +94,11 @@ export class SketchEditor {
     const snapKey = this.hit(u, v, { pointsOnly: true });
     const pos = snapKey ? (() => { const p = this.pt(snapKey.slice(2)); return [p.x, p.y]; })() : this.snapGrid(u, v);
     const snapId = snapKey ? snapKey.slice(2) : null;
+    if (e.pointerType === 'touch') { // press-drag-release: the shape is visible while dragging and placed on release
+      if (!this.draft) { this.draft = { tool: this.tool, start: pos, startId: snapId, cur: pos, curId: snapId }; this.touchPress = { startedDraft: true, x: e.clientX, y: e.clientY }; }
+      else { this.draft.cur = pos; this.draft.curId = snapId; this.touchPress = { startedDraft: false, x: e.clientX, y: e.clientY }; }
+      this.render(); return;
+    }
     if (!this.draft) { this.draft = { tool: this.tool, start: pos, startId: snapId, cur: pos, curId: snapId }; this.render(); return; }
     this.finishDraft(pos, snapId);
   }
@@ -104,7 +115,69 @@ export class SketchEditor {
     const h = this.tool === 'select' ? this.hit(u, v) : this.hit(u, v, { pointsOnly: true });
     if (h !== this.hover) { this.hover = h; this.render(); }
   }
+  // ---- touch layer: pinch-zoom, two-finger pan, double-tap, long-press ----
+  pdown(e) {
+    this.tolPx = e.pointerType === 'touch' ? 24 : e.pointerType === 'pen' ? 14 : 9;
+    if (e.pointerType === 'touch') {
+      this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.ptrs.size === 2) { this.startPinch(); return; }
+      if (this.gesture) return;
+      const now = performance.now(); const lt = this.lastTap;
+      if (lt && now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) { this.lastTap = null; this.dbl(e); return; }
+      this.downAt = { x: e.clientX, y: e.clientY, t: now };
+      clearTimeout(this.longT);
+      this.longT = setTimeout(() => { // long-press a dimension to edit it
+        if (!this.feature || this.gesture) return; const [u, v] = this.toPlane(e); const h = this.hit(u, v);
+        if (h && h.startsWith('k:')) { const c = this.sk.constraints.find((x) => x.id === h.slice(2)); if (c && CONSTRAINT_INFO[c.type].dim) { this.longFired = true; this.cancelPress(); this.dimension(c.id); } }
+      }, 550);
+    }
+    this.down(e);
+  }
+  pmove(e) {
+    if (e.pointerType === 'touch' && this.ptrs.has(e.pointerId)) {
+      this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.gesture) { if (this.ptrs.size >= 2) this.pinchMove(); return; }
+      if (this.downAt && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 8) clearTimeout(this.longT);
+    }
+    this.move(e);
+  }
+  pup(e, cancelled = false) {
+    if (e.pointerType === 'touch') {
+      this.ptrs.delete(e.pointerId); clearTimeout(this.longT);
+      if (this.gesture) { if (!this.ptrs.size) this.gesture = false; return; }
+      if (this.longFired) { this.longFired = false; return; }
+      const d = this.downAt; this.downAt = null;
+      if (d && !cancelled && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10 && performance.now() - d.t < 300) this.lastTap = { t: performance.now(), x: e.clientX, y: e.clientY };
+    }
+    if (cancelled) { this.cancelPress(); return; }
+    this.up(e);
+  }
+  cancelPress() { // abandon a half-done touch action (a second finger arrived, or long-press fired)
+    if (this.drag) { const orig = new Map(this.drag.orig.map(([id, x, y]) => [id, [x, y]])); for (const p of this.sk.points) { const o = orig.get(p.id); if (o) { p.x = o[0]; p.y = o[1]; } } this.sk.circles.forEach((c, i) => { if (this.drag.r0[i] != null) c.r = this.drag.r0[i]; }); this.drag = null; this.solve(); }
+    if (this.pressed?.toggled) this.sel.delete(this.pressed.key);
+    this.pressed = null; this.pan = null;
+    if (this.touchPress?.startedDraft) this.draft = null;
+    this.touchPress = null; this.render(); this.emitSel();
+  }
+  startPinch() {
+    clearTimeout(this.longT); this.cancelPress(); this.gesture = true;
+    const [a, b] = [...this.ptrs.values()]; const r = this.svg.getBoundingClientRect(); const [w, h] = this.size();
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: this.view.scale, u0: this.view.cx + (mx - w / 2) / this.view.scale, v0: this.view.cy - (my - h / 2) / this.view.scale };
+  }
+  pinchMove() {
+    const [a, b] = [...this.ptrs.values()]; const r = this.svg.getBoundingClientRect(); const [w, h] = this.size(); const P = this.pinch;
+    const s = Math.min(200, Math.max(0.05, P.s0 * Math.hypot(a.x - b.x, a.y - b.y) / P.d0));
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    this.view.scale = s; this.view.cx = P.u0 - (mx - w / 2) / s; this.view.cy = P.v0 + (my - h / 2) / s;
+    this.camera(); this.render();
+  }
   up(e) {
+    if (this.touchPress) {
+      const tp = this.touchPress; this.touchPress = null; const moved = Math.hypot(e.clientX - tp.x, e.clientY - tp.y) > 10;
+      if (this.draft && (!tp.startedDraft || moved)) this.finishDraft(this.draft.cur, this.draft.curId);
+      return;
+    }
     if (this.pan) { if (this.pan.clear && !this.pan.moved) { this.sel.clear(); this.emitSel(); this.render(); } this.pan = null; return; }
     if (this.drag) {
       const d = this.drag; this.drag = null;
