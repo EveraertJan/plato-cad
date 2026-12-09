@@ -20,20 +20,20 @@ void main(){
   vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
   vec3 L = normalize(vec3(-0.5, 0.6, 0.8));
   float light = 0.22 + 0.78 * max(dot(n, L), 0.0);
-  float dark = clamp((1.0 - light - 0.12) / 0.88, 0.0, 1.0);
+  float dark = clamp((1.0 - light - 0.14) / 0.86, 0.0, 1.0) * 0.62;
   if (dark < 0.03) { if (ghost > 0.5) discard; gl_FragColor = vec4(paper, 1.0); return; }
   vec2 p = gl_FragCoord.xy / cell; vec2 c = floor(p);
   float best = 1e9;
   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
     vec2 cc = c + vec2(float(i), float(j));
     vec2 o = vec2(hash(cc), hash(cc + 17.3)) * 0.7 + 0.15;
-    float r = sqrt(dark * (0.55 + 0.9 * hash(cc + 5.1))) * 0.5;
+    float r = sqrt(dark * (0.55 + 0.9 * hash(cc + 5.1))) * 0.42;
     best = min(best, length(p - (cc + o)) - r);
   }
   float aa = fwidth(p.x) * 0.75;
   float m = 1.0 - smoothstep(-aa, aa, best);
-  if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.35); return; }
-  gl_FragColor = vec4(mix(paper, ink, m), 1.0);
+  if (ghost > 0.5) { if (m < 0.02) discard; gl_FragColor = vec4(ink, m * 0.3); return; }
+  gl_FragColor = vec4(mix(paper, ink, m * 0.85), 1.0);
 }`;
 const cssColor = (expr) => { const el = document.createElement('i'); el.style.color = expr; el.style.display = 'none'; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return new THREE.Color(c); };
 
@@ -65,11 +65,11 @@ export class Viewer {
     this.resize();
   }
   theme() {
-    this.ink = cssColor('var(--ink)'); this.paper = cssColor('var(--bg)'); this.red = cssColor('var(--accent)'); this.faint = cssColor('var(--faint)'); this.mutedC = cssColor('var(--muted)');
+    this.ink = cssColor('var(--ink)'); this.paper = cssColor('var(--bg)'); this.hlColor = cssColor('var(--hl)'); this.faint = cssColor('var(--faint)'); this.mutedC = cssColor('var(--muted)');
     this.edgeColor = this.ink.getHex();
     this.grid.children.forEach((l) => { if (!l.isLine) return; l.material.color.copy(l.userData.role === 'major' ? this.faint : l.userData.role === 'axis' ? this.ink : this.mutedC); });
     this.models.traverse((o) => { if (o.isLineSegments) o.material.color.copy(this.ink); if (o.material?.uniforms) { o.material.uniforms.ink.value.copy(this.ink); o.material.uniforms.paper.value.copy(this.paper); } });
-    this.overlay.children.forEach((o) => o.material.color.copy(this.red));
+    this.overlay.children.forEach((o) => o.material.color.copy(this.hlColor));
   }
   makeGrid() {
     const g = new THREE.Group();
@@ -110,7 +110,7 @@ export class Viewer {
     });
     this.hover = null; this._hk = ''; this.drawHighlights(); this.render();
   }
-  setOverlayLines(segs3d, color = this.red?.getHex() ?? 0x8b0f17) {
+  setOverlayLines(segs3d, color = this.hlColor?.getHex() ?? 0xe6007e) {
     for (const c of [...this.overlay.children]) { c.geometry.dispose(); c.material.dispose(); this.overlay.remove(c); }
     if (!segs3d.length) return this.render();
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(segs3d, 3));
@@ -197,6 +197,13 @@ export class Viewer {
         const geo = new LineSegmentsGeometry(); geo.setPositions(pts);
         const mat = new LineMaterial({ color, linewidth: width, depthTest: false, transparent: true }); mat.resolution.set(w, h);
         const l = new LineSegments2(geo, mat); l.renderOrder = 30; this.hl.add(l);
+      } else if (m.edgeInfo?.[0]?.faces) {
+        const eg = m.edgeGroups; const pts = [];
+        m.edgeInfo.forEach((e, ei) => { if (!e.faces.includes(item.index)) return; for (let i = 0; i < eg.length; i += 3) if (eg[i + 2] === ei) for (let k = eg[i]; k < eg[i] + eg[i + 1]; k++) pts.push(m.lines[k * 3], m.lines[k * 3 + 1], m.lines[k * 3 + 2]); });
+        if (!pts.length) return;
+        const geo = new LineSegmentsGeometry(); geo.setPositions(pts);
+        const mat = new LineMaterial({ color, linewidth: width, depthTest: false, transparent: true }); mat.resolution.set(w, h);
+        const l = new LineSegments2(geo, mat); l.renderOrder = 30; this.hl.add(l);
       } else {
         const fg = m.faceGroups; const idx = [];
         for (let i = 0; i < fg.length; i += 3) if (fg[i + 2] === item.index) for (let k = fg[i]; k < fg[i] + fg[i + 1]; k++) idx.push(m.triangles[k]);
@@ -205,8 +212,8 @@ export class Viewer {
         const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthTest: false, side: THREE.DoubleSide })); mesh.renderOrder = 25; this.hl.add(mesh);
       }
     };
-    for (const p of this.picked || []) add(p, this.red.getHex(), 4.5);
-    if (this.hover && this.pickMode) add(this.hover, this.red.getHex(), 2.5);
+    for (const p of this.picked || []) add(p, this.hlColor.getHex(), 4);
+    if (this.hover && this.pickMode) add(this.hover, this.hlColor.getHex(), 2);
     this.render();
   }
   render() {

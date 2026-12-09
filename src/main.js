@@ -363,7 +363,7 @@ function renderProps() {
   let extra = '';
   if ((f.type === 'fillet' || f.type === 'chamfer') && f.edges === 'pick') {
     const n = (f.picks || []).length; const picking = app.pick?.fid === f.id;
-    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked` : 'No edges picked yet.'} ${picking ? 'Picked edges are red.' : ''}</p>`;
+    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked.` : 'No edges picked yet.'} ${picking ? 'Picked edges show in magenta.' : ''}</p>`;
   }
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
   if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
