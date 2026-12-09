@@ -1,6 +1,6 @@
 import { Viewer, PLANE_BASIS } from './viewer.js';
 import { SketchEditor } from './sketch.js';
-import { emptySketch, solveSketch } from './solver.js';
+import { emptySketch, solveSketch, CONSTRAINT_INFO } from './solver.js';
 import { evalParams, evaluate } from './expr.js';
 import { LESSONS } from './lessons.js';
 import { makeZip } from './zip.js';
@@ -85,9 +85,9 @@ const editor = new SketchEditor({
   getScope: () => app.scope,
   getFrame: (f) => frameFor(f),
   beforeChange: (skJson) => { const d = JSON.parse(JSON.stringify(app.doc)); const f = d.features.find((x) => x.id === editor.feature.id); f.sketch = JSON.parse(skJson); pushUndo(JSON.stringify(d)); },
-  onChange: () => { changed(); },
+  onChange: () => { changed(); renderConsList(); },
   onStatus: (st) => { sketchStatus(st); },
-  onSelection: () => updateSketchToolbar(),
+  onSelection: () => { updateSketchToolbar(); renderConsList(); },
   onUndo: () => touchUndo(),
   toast,
 });
@@ -215,7 +215,7 @@ function changed({ rebuildNow = false } = {}) {
 }
 function restore(json) {
   app.doc = JSON.parse(json);
-  if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.solve(); editor.render(); } else exitSketch(); }
+  if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.focus = null; editor.solve(); editor.render(); renderConsList(); } else exitSketch(); }
   changed(); renderProps();
 }
 function doUndo() { if (!app.undo.length) return false; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); return true; }
@@ -240,7 +240,7 @@ function enterSketch(id) {
   if (app.pick) { app.pick = null; viewer.setPickMode(null); viewer.setPicked([]); document.body.classList.remove('picking'); }
   app.mode = 'sketch'; app.selectedId = id; document.body.classList.add('sketching');
   $('#sk-name').textContent = sketchTitle(f); editor.outline = app.results[f.id]?.outline || null;
-  editor.open(f); viewer.setOverlayLines([]); rebuild(true); updateSketchToolbar(); renderHistory(); renderProps(); checkLesson();
+  editor.open(f); renderConsList(); viewer.setOverlayLines([]); rebuild(true); updateSketchToolbar(); renderHistory(); renderProps(); checkLesson();
 }
 function sketchTitle(f) { return f.name + ' · ' + (f.plane === 'face' ? 'on a face' : PLANE_BASIS[f.plane || 'XY'].label + ' plane'); }
 function exitSketch() {
@@ -259,6 +259,36 @@ function sketchStatus(st) {
     : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="unsure">dotted</span> lines can still move. Add dimensions or constraints until they’re solid.`;
   app.sketchState = st;
 }
+// ---------------------------------------------------------------- constraint list (sketch mode)
+function renderConsList() {
+  const box = $('#cons-list'); if (!box) return;
+  if (app.mode !== 'sketch' || !editor.feature) { box.innerHTML = ''; return; }
+  const sk = editor.feature.sketch; const st = editor.status;
+  const lineNo = new Map(sk.lines.map((l, i) => [l.id, i + 1])), circNo = new Map(sk.circles.map((c, i) => [c.id, i + 1]));
+  const free = sk.points.filter((p) => !p.origin && !p.ref); const letter = new Map(free.map((p, i) => [p.id, i < 26 ? String.fromCharCode(65 + i) : 'P' + (i + 1)]));
+  const name = (id) => { if (id === 'O') return 'origin'; if (lineNo.has(id)) return 'line ' + lineNo.get(id); if (circNo.has(id)) return 'circle ' + circNo.get(id); const p = sk.points.find((x) => x.id === id); if (p?.ref) return 'face corner'; return 'point ' + (letter.get(id) || '?'); };
+  const selK = new Set([...editor.sel].filter((k) => k.startsWith('k:')).map((k) => k.slice(2)));
+  const rows = []; const seenGrp = new Set();
+  const onOrigin = sk.lines.filter((l) => l.p1 === 'O' || l.p2 === 'O').length + sk.circles.filter((c) => c.c === 'O').length;
+  if (onOrigin) rows.push(`<li data-origin="1"><span class="cn"><b>Starts on the origin</b><small>The corner or center <i>is</i> the origin point, so it can’t move.</small></span><button class="ib" data-detach title="Free it from the origin">✕</button></li>`);
+  for (const c of sk.constraints) {
+    if (c.grp) { if (seenGrp.has(c.grp)) continue; seenGrp.add(c.grp); const n = sk.constraints.filter((x) => x.grp === c.grp && x.type === 'onCircle').length; rows.push(`<li data-k="${c.id}" class="${selK.has(c.id) ? 'on' : ''}"><span class="cn"><b>Regular polygon</b><small>${n} equal sides on the dashed circle</small></span><button class="ib" data-del="${c.id}" title="Remove">✕</button></li>`); continue; }
+    const info = CONSTRAINT_INFO[c.type]; let title = info.label, val = '';
+    if (info.dim) { let n = NaN; try { n = evaluate(c.value, app.scope); } catch { /* */ } val = (c.type === 'diameter' ? '⌀ ' : '') + (/^\s*-?\d+(\.\d+)?\s*$/.test(String(c.value)) ? fmt(n) : `${c.value} = ${isFinite(n) ? fmt(n) : '?'}`) + ' mm'; }
+    const err = st?.dimErrors?.[c.id];
+    rows.push(`<li data-k="${c.id}" class="${selK.has(c.id) ? 'on' : ''}"><span class="cn"><b>${esc(title)}${val ? ` <span class="val">${esc(val)}</span>` : ''}</b><small>${esc(c.refs.map(name).join(' + '))}${err ? ' · ⚠ ' + esc(err) : ''}</small></span>${info.dim ? `<button class="ib" data-edit="${c.id}" title="Change value">✎</button>` : ''}<button class="ib" data-del="${c.id}" title="Remove">✕</button></li>`);
+  }
+  $('#cons-count').textContent = rows.length ? `${rows.length}` : '';
+  box.innerHTML = rows.join('') || '<li class="empty">No constraints yet. Select geometry and pick a constraint or Dimension.</li>';
+}
+$('#cons-list').addEventListener('click', (e) => {
+  if (app.mode !== 'sketch') return;
+  if (e.target.closest('[data-detach]')) { editor.detachOrigin(); return; }
+  const del = e.target.closest('[data-del]'); if (del) { editor.deleteConstraint(del.dataset.del); updateSketchToolbar(); return; }
+  const ed = e.target.closest('[data-edit]'); if (ed) { editor.showConstraint(ed.dataset.edit); editor.dimension(ed.dataset.edit); return; }
+  const li = e.target.closest('li[data-k]'); if (li) { editor.showConstraint(li.dataset.k); return; }
+  if (e.target.closest('li[data-origin]')) { editor.focus = new Set(['O', ...editor.feature.sketch.lines.filter((l) => l.p1 === 'O' || l.p2 === 'O').map((l) => l.id), ...editor.feature.sketch.circles.filter((c) => c.c === 'O').map((c) => c.id)]); editor.render(); }
+});
 function updateSketchToolbar() {
   if (app.mode !== 'sketch') return;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === editor.tool));

@@ -77,6 +77,15 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
 aside{background:var(--panel);overflow:auto}
 #left{grid-area:left;border-right:1px solid var(--line);padding:12px}
 #right{grid-area:right;border-left:1px solid var(--line);padding:14px}
+#cons-panel{display:none;margin-top:18px;border-top:1px solid var(--ink);padding-top:4px}body.sketching #cons-panel{display:block}
+#cons-list{list-style:none;margin:0;padding:0}
+#cons-list li{display:flex;align-items:center;gap:4px;padding:6px 4px 6px 8px;border:1px solid transparent;border-radius:2px;cursor:pointer}
+#cons-list li+li{border-top-color:var(--faint)}
+#cons-list li.on{border-color:var(--ink)}
+#cons-list li:not(.empty):hover{background:var(--hover)}
+#cons-list .cn{flex:1;display:grid;line-height:1.3}#cons-list .cn b{font-weight:600;font-size:13.5px}#cons-list .cn small{color:var(--muted);font-size:12px}
+#cons-list .val{font-weight:500}
+@media (pointer:coarse){#cons-list li{padding:9px 4px 9px 10px}}
 h3{font-size:12px;font-weight:600;color:var(--muted);margin:18px 0 8px;display:flex;align-items:center;justify-content:space-between}
 h3:first-child{margin-top:2px}
 #add{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -235,7 +244,7 @@ footer{grid-area:status;display:flex;align-items:center;padding:0 14px;border-to
 </style>
 <footer><span id="status-main">Starting…</span></footer>
 
-<aside id="right"><div id="props"></div></aside>
+<aside id="right"><div id="props"></div><section id="cons-panel"><h3>Constraints in this sketch <span id="cons-count" class="muted"></span></h3><ul id="cons-list"></ul></section></aside>
 </div>
 
 <style>

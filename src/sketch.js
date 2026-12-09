@@ -117,6 +117,7 @@ export class SketchEditor {
   }
   // ---- touch layer: pinch-zoom, two-finger pan, double-tap, long-press ----
   pdown(e) {
+    if (this.focus) { this.focus = null; }
     this.tolPx = e.pointerType === 'touch' ? 24 : e.pointerType === 'pen' ? 14 : 9;
     if (e.pointerType === 'touch') {
       this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -267,6 +268,22 @@ export class SketchEditor {
   }
   cancel() { if (this.draft) { this.draft = null; this.render(); return true; } if (this.sel.size) { this.sel.clear(); this.emitSel(); this.render(); return true; } return false; }
   setTool(t) { this.tool = t; this.draft = null; this.render(); }
+  // highlight a constraint and the geometry it ties together (from the constraint list)
+  showConstraint(id) {
+    const c = this.sk.constraints.find((x) => x.id === id); if (!c) return;
+    const group = c.grp ? this.sk.constraints.filter((x) => x.grp === c.grp) : [c];
+    this.focus = new Set(group.flatMap((x) => x.refs)); if (c.grp) this.focus.add(c.grp);
+    this.sel = new Set(['k:' + id]); this.emitSel(); this.render();
+  }
+  deleteConstraint(id) { this.sel = new Set(['k:' + id]); this.focus = null; this.deleteSelection(); }
+  // corners drawn on the origin share the origin point itself; this gives them their own point again
+  detachOrigin() {
+    const sk = this.sk; const snap = JSON.stringify(sk); const id = this.newId('p');
+    sk.points.push({ id, x: 0, y: 0 });
+    sk.lines.forEach((l) => { if (l.p1 === ORIGIN) l.p1 = id; if (l.p2 === ORIGIN) l.p2 = id; });
+    sk.circles.forEach((c) => { if (c.c === ORIGIN) c.c = id; });
+    this.history(snap); this.focus = null; this.sel.clear(); this.emitSel(); this.solve(); this.onChange('detach'); this.render();
+  }
   emitSel() { this.onSelection?.(this.selection()); }
   selection() {
     const s = { points: [], lines: [], circles: [], constraints: [] };
@@ -419,7 +436,8 @@ export class SketchEditor {
     const [ox, oy] = this.toScreen(0, 0);
     out.push(`<path class="axis-u" d="M0 ${oy}H${w}"/><path class="axis-v" d="M${ox} 0V${h}"/>`);
     if (this.outline?.length) { let d = ''; for (let i = 0; i < this.outline.length; i += 4) { const [a, b] = this.toScreen(this.outline[i], this.outline[i + 1]); const [c, e] = this.toScreen(this.outline[i + 2], this.outline[i + 3]); d += `M${a.toFixed(1)} ${b.toFixed(1)}L${c.toFixed(1)} ${e.toFixed(1)}`; } out.push(`<path class="face-outline" d="${d}"/>`); }
-    const cls = (key, id, extra = '') => `${extra}${st.defined?.has(id) ? ' def' : ' free'}${this.sel.has(key) ? ' sel' : ''}${this.hover === key ? ' hov' : ''}`;
+    const fc = this.focus || new Set();
+    const cls = (key, id, extra = '') => `${extra}${st.defined?.has(id) ? ' def' : ' free'}${this.sel.has(key) || fc.has(id) ? ' sel' : ''}${this.hover === key ? ' hov' : ''}`;
     for (const c of sk.circles) { const [x, y] = S(this.pt(c.c)); out.push(`<circle class="ent${c.construction ? ' cons' : ''}${cls('c:' + c.id, c.id)}" cx="${x}" cy="${y}" r="${c.r * this.view.scale}"/>`); }
     for (const l of sk.lines) { const [x1, y1] = S(this.pt(l.p1)), [x2, y2] = S(this.pt(l.p2)); out.push(`<line class="ent${l.construction ? ' cons' : ''}${cls('l:' + l.id, l.id)}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`); }
     // constraints & dimensions
