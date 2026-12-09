@@ -248,11 +248,16 @@ export function build(doc) {
     if (i < 0) throw new Error(`Body “${f.body}” doesn’t exist (anymore).`);
     return i;
   };
+  // returns the names of the bodies this step changed (for greying out steps of hidden parts)
+  const overlaps = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); return [0, 1, 2].every((k) => A.min[k] <= B.max[k] + 1e-6 && B.min[k] <= A.max[k] + 1e-6); };
   const addSolid = (f, solid) => {
     const mode = f.mode || 'add';
-    if (mode === 'new' || (!bodies.length && mode === 'add')) { bodies.push({ name: `Body ${++bodyCounter}`, shape: solid }); return; }
-    if (mode === 'add') { const i = targetBody(f); bodies[i].shape = T(bodies[i].shape.add(solid)); return; }
-    if (mode === 'cut') { if (!bodies.length) throw new Error('Nothing to cut from yet.'); for (const b of bodies) b.shape = T(b.shape.subtract(solid)); }
+    if (mode === 'new' || (!bodies.length && mode === 'add')) { bodies.push({ name: `Body ${++bodyCounter}`, label: (f.name || '').trim() || `Body ${bodyCounter}`, shape: solid }); return [bodies[bodies.length - 1].name]; }
+    if (mode === 'add') { const i = targetBody(f); bodies[i].shape = T(bodies[i].shape.add(solid)); return [bodies[i].name]; }
+    if (!bodies.length) throw new Error('Nothing to cut from yet.');
+    const hit = [];
+    for (const b of bodies) if (overlaps(b.shape, solid)) { b.shape = T(b.shape.subtract(solid)); hit.push(b.name); }
+    return hit;
   };
   const stopAt = doc.rollback ?? Infinity;
   for (let fi = 0; fi < doc.features.length; fi++) {
@@ -277,7 +282,7 @@ export function build(doc) {
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);
         sketches[f.id] = { sk, frame };
-        results.push({ id: f.id, state: 'ok', dof: st.dof, frame, refPts, outline });
+        results.push({ id: f.id, state: 'ok', dof: st.dof, frame, refPts, outline, bodies: f.plane === 'face' ? [f.face.body] : [] });
       } else if (f.type === 'extrude') {
         const s = sketches[f.sketchId];
         if (!s) throw new Error('Pick a sketch to extrude (it must come before this step and work).');
@@ -289,8 +294,8 @@ export function build(doc) {
         let taper = 1;
         if (!f.throughAll && f.taper != null && String(f.taper).trim() !== '') { taper = v(f.taper, 'Top size') / 100; if (taper < 0) throw new Error('Top size can’t be negative'); if (taper > 10) throw new Error('Top size is too big (max 1000%)'); }
         const sym = f.direction === 'symmetric' || f.throughAll;
-        addSolid(f, extrudeCS(cs, s.frame, 0, sym ? d : f.direction === 'reverse' ? -d : d, taper, sym));
-        results.push({ id: f.id, state: 'ok' });
+        const hit = addSolid(f, extrudeCS(cs, s.frame, 0, sym ? d : f.direction === 'reverse' ? -d : d, taper, sym));
+        results.push({ id: f.id, state: 'ok', bodies: hit });
       } else if (f.type === 'box') {
         const sx = v(f.sx, 'Width'), sy = v(f.sy, 'Depth'), sz = v(f.sz, 'Height');
         if (sx <= 0 || sy <= 0 || sz <= 0) throw new Error('Sizes must be more than 0');
@@ -299,18 +304,17 @@ export function build(doc) {
         const cr = f.corner ? v(f.corner, 'Round corners') : 0;
         if (cr > 0 && cr * 2 >= Math.min(sx, sy) - 1e-9) throw new Error('Round corners must be less than half the width and depth.');
         const cs = rounded(T(CrossSection.square([sx, sy])), cr);
-        addSolid(f, T(T(cs.extrude(sz)).translate([ox, oy, z])));
-        results.push({ id: f.id, state: 'ok' });
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, T(T(cs.extrude(sz)).translate([ox, oy, z]))) });
       } else if (f.type === 'cylinder') {
         const dia = v(f.d, 'Diameter'), h = v(f.h, 'Height');
         if (dia <= 0 || h <= 0) throw new Error('Sizes must be more than 0');
         const solid = T(T(T(CrossSection.circle(dia / 2, segsFor(dia / 2))).extrude(h)).translate([v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')]));
-        addSolid(f, solid); results.push({ id: f.id, state: 'ok' });
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'shell') {
         const i = targetBody(f); const t = v(f.thickness, 'Wall');
         if (t <= 0) throw new Error('Wall must be more than 0');
         bodies[i].shape = shellSolid(bodies[i].shape, t, f.open || 'top');
-        results.push({ id: f.id, state: 'ok' });
+        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name] });
       } else if (f.type === 'chamfer') {
         const i = targetBody(f); const dd = v(f.radius, 'Distance');
         if (dd <= 0) throw new Error('Must be more than 0');
@@ -334,7 +338,7 @@ export function build(doc) {
         const { out, skipped } = chamferSolid(sh, dd, idx, topo);
         if (out.isEmpty()) throw new Error('The chamfer removed everything. Try a smaller distance.');
         bodies[i].shape = out;
-        results.push({ id: f.id, state: 'ok', note: skipped ? `${skipped} curved edge(s) skipped: chamfers work on straight edges and round hole/post edges.` : null });
+        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], note: skipped ? `${skipped} curved edge(s) skipped: chamfers work on straight edges and round hole/post edges.` : null });
       } else if (f.type === 'fillet') {
         throw new Error('3D fillets aren’t available. Use “Round corners” on the Extrude or Box instead, or a Chamfer.');
       } else results.push({ id: f.id, state: 'ok' });
@@ -344,7 +348,7 @@ export function build(doc) {
   }
   const meshes = bodies.map((b) => {
     const topo = topoOf(b.shape); const dm = displayMesh(topo); const el = edgeLines(topo);
-    return { name: b.name, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
+    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
   });
   // free WASM memory of everything except the final bodies
   const keep = new Set(bodies.map((b) => b.shape));

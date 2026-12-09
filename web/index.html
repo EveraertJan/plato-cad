@@ -69,7 +69,7 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
   <div class="mwrap"><button class="btn" data-menu="m-file">File</button><div class="menu shade" id="m-file" hidden>
     <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button></div></div>
   <div class="mwrap"><button class="btn primary" data-menu="m-exp">Export</button><div class="menu shade" id="m-exp" hidden>
-    <button class="mi" id="exp-stl"><b>STL</b><small>For your slicer and 3D printer</small></button></div></div>
+    <button class="mi" id="exp-stl"><b>STL, all parts</b><small>One file for your slicer and 3D printer</small></button><button class="mi" id="exp-parts"><b>STL, each part separately</b><small>One file per part (e.g. box and lid), in a .zip</small></button></div></div>
   <input type="file" id="open-file" accept=".json,application/json" hidden>
 </header>
 
@@ -99,6 +99,7 @@ h3:first-child{margin-top:2px}
 #history li:not(.sel):hover{background:var(--bg);border-color:var(--faint)}
 #history li.editing{border-color:var(--ink);border-style:dashed}
 #history li.off .nm{opacity:.45;text-decoration:line-through}
+#history li.hid .ico,#history li.hid .nm{opacity:.38}
 #history li.bad .ico{color:var(--err)}
 #history .ico{width:20px;text-align:center;font-size:15px;line-height:28px}
 #history .nm{flex:1;line-height:1.3;padding-top:5px}

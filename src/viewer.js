@@ -80,7 +80,7 @@ export class Viewer {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, ...d], 3));
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x111111 })); line.userData.role = 'axis'; g.add(line);
       const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cx = cv.getContext('2d'); cx.font = '600 40px Inter, system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#5a5a5a'; cx.fillText(label, 32, 34);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false, sizeAttenuation: false })); sp.position.set(...d.map((v) => v * 1.12)); sp.scale.set(0.035, 0.035, 1); g.add(sp);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), sizeAttenuation: false })); sp.position.set(...d.map((v) => v * 1.12)); sp.scale.set(0.035, 0.035, 1); g.add(sp);
     };
     ax([30, 0, 0], 'X'); ax([0, 30, 0], 'Y'); ax([0, 0, 30], 'Z');
     return g;

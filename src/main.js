@@ -314,13 +314,18 @@ function updateSketchToolbar() {
 function renderHistory() {
   const list = $('#history');
   if (!app.doc.features.length) { list.innerHTML = '<li class="empty">Nothing yet. Start with <b>＋ Sketch</b>.</li>'; return; }
+  // which parts does each step belong to? a sketch belongs to the parts its extrudes made or changed
+  const hidden = new Set(app.doc.hiddenBodies || []); const partsOf = new Map();
+  for (const f of app.doc.features) partsOf.set(f.id, new Set(app.results[f.id]?.bodies || []));
+  for (const f of app.doc.features) if (f.type === 'extrude' && partsOf.has(f.sketchId)) for (const b of partsOf.get(f.id)) partsOf.get(f.sketchId).add(b);
+  const isHidden = (f) => { const ps = partsOf.get(f.id); return hidden.size > 0 && ps.size > 0 && [...ps].every((b) => hidden.has(b)); };
   list.innerHTML = app.doc.features.map((f, i) => {
     const r = app.results[f.id]; const t = TYPES[f.type];
-    let note = '';
+    let note = isHidden(f) ? '<div class="note">part hidden</div>' : '';
     if (r?.state === 'error') note = `<div class="note err">${esc(r.error)}</div>`;
-    else if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
-    const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
-    return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
+    else if (f.type === 'sketch' && !note) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
+    const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', isHidden(f) ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
+    return `<li class="${cls}" data-id="${f.id}" tabindex="0"${isHidden(f) ? ` title="Belongs to a hidden part: ${esc([...partsOf.get(f.id)].join(', '))}"` : ''}><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
       <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === app.doc.features.length - 1 ? 'disabled' : ''}>↓</button><button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
   }).join('');
 }
@@ -399,7 +404,7 @@ function renderProps() {
     if (fd.kind === 'select') return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${fd.opts.map(([val, lab]) => `<option value="${val}" ${v === val ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>`;
     if (fd.kind === 'check') return `<label class="chk"><input type="checkbox" data-k="${fd.k}" ${v ? 'checked' : ''}> ${fd.label}</label>`;
     if (fd.kind === 'sketch') { const sks = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch'); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${sks.length ? '' : '<option value="">(make a sketch first)</option>'}${sks.map((s) => `<option value="${s.id}" ${v === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`; }
-    if (fd.kind === 'body') { const names = app.meshes.map((m) => m.name); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">Latest body</option>${names.map((n) => `<option ${v === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`; }
+    if (fd.kind === 'body') { const names = app.meshes.map((m) => m.name); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">Latest body</option>${app.meshes.map((m) => `<option value="${esc(m.name)}" ${v === m.name ? 'selected' : ''}>${esc(m.label || m.name)}</option>`).join('')}</select></label>`; }
     return '';
   };
   let extra = '';
@@ -451,11 +456,11 @@ $('#props').addEventListener('click', (e) => {
 
 function renderBodies() {
   const box = $('#bodies'); const hidden = new Set(app.doc.hiddenBodies || []);
-  box.innerHTML = app.meshes.length ? app.meshes.map((m) => { const s = m.bounds; return `<li><label><input type="checkbox" data-body="${esc(m.name)}" ${hidden.has(m.name) ? '' : 'checked'}> ${esc(m.name)}</label><span class="muted">${fmt(s[1][0] - s[0][0])} × ${fmt(s[1][1] - s[0][1])} × ${fmt(s[1][2] - s[0][2])}</span></li>`; }).join('') : '<li class="empty">No bodies yet.</li>';
+  box.innerHTML = app.meshes.length ? app.meshes.map((m) => { const s = m.bounds; return `<li><label title="${esc(m.name)}"><input type="checkbox" data-body="${esc(m.name)}" ${hidden.has(m.name) ? '' : 'checked'}> ${esc(m.label || m.name)}</label><span class="muted">${fmt(s[1][0] - s[0][0])} × ${fmt(s[1][1] - s[0][1])} × ${fmt(s[1][2] - s[0][2])}</span></li>`; }).join('') : '<li class="empty">No bodies yet.</li>';
 }
 $('#bodies').addEventListener('change', (e) => {
   const n = e.target.dataset.body; if (!n) return; const h = new Set(app.doc.hiddenBodies || []); e.target.checked ? h.delete(n) : h.add(n); app.doc.hiddenBodies = [...h];
-  app.meshes.forEach((m) => { m.hidden = h.has(m.name); }); viewer.models.children.forEach((g) => { g.visible = !h.has(g.userData.name); }); viewer.render(); store.set('plato.doc', app.doc);
+  app.meshes.forEach((m) => { m.hidden = h.has(m.name); }); viewer.models.children.forEach((g) => { g.visible = !h.has(g.userData.name); }); viewer.render(); store.set('plato.doc', app.doc); renderHistory(); statusBar();
 });
 
 function statusBar() {
@@ -465,7 +470,8 @@ function statusBar() {
   if (!engineReady) { el.textContent = 'Loading the geometry engine… you can already start sketching.'; return; }
   if (errs.length) { el.innerHTML = `<span class="dot err"></span> “${esc(errs[0].name)}” has a problem: ${esc(app.results[errs[0].id].error)}`; return; }
   if (!app.meshes.length) { el.textContent = 'No solid yet. Sketch a closed shape, then Extrude it.'; return; }
-  const b = app.meshes.reduce((a, m) => [[Math.min(a[0][0], m.bounds[0][0]), Math.min(a[0][1], m.bounds[0][1]), Math.min(a[0][2], m.bounds[0][2])], [Math.max(a[1][0], m.bounds[1][0]), Math.max(a[1][1], m.bounds[1][1]), Math.max(a[1][2], m.bounds[1][2])]], [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
+  const vis = app.meshes.filter((m) => !m.hidden); if (!vis.length) { el.textContent = 'All parts are hidden. Show them again under Bodies.'; return; }
+  const b = vis.reduce((a, m) => [[Math.min(a[0][0], m.bounds[0][0]), Math.min(a[0][1], m.bounds[0][1]), Math.min(a[0][2], m.bounds[0][2])], [Math.max(a[1][0], m.bounds[1][0]), Math.max(a[1][1], m.bounds[1][1]), Math.max(a[1][2], m.bounds[1][2])]], [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
   el.innerHTML = `<span class="dot ok"></span> Size <b>${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])} mm</b> <span class="muted">(X × Y × Z) · rebuilt in ${Math.round(app.buildMs)} ms</span>`;
 }
 
@@ -488,12 +494,29 @@ function exportCAD(format) {
   closeMenus();
   if (!engineReady) { toast('The geometry engine is still loading, one moment.', 'info'); return; }
   if (!app.meshes.length) { toast('There’s no solid to export yet.', 'info'); return; }
-  const id = ++buildId + 1e6;
-  new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'export', id, format }); })
-    .then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
+  exportOne('all').then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
     .catch((e) => toast('Export failed: ' + e.message, 'warn'));
 }
+let exportSeq = 0;
+function exportOne(which) { const id = 2e6 + ++exportSeq; return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'export', id, format: 'stl', which }); }); }
+// one STL per part, named after the step that created it, together in one .zip
+async function exportParts() {
+  closeMenus();
+  if (!engineReady) { toast('The geometry engine is still loading, one moment.', 'info'); return; }
+  if (!app.meshes.length) { toast('There’s no solid to export yet.', 'info'); return; }
+  if (app.meshes.length === 1) { exportCAD('stl'); return; }
+  try {
+    const used = new Set(); const files = [];
+    for (const m of app.meshes) {
+      let base = (m.label || m.name).trim().replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/\s+/g, '-').toLowerCase() || 'part'; let n = base, k = 2; while (used.has(n)) n = `${base}-${k++}`; used.add(n);
+      files.push({ name: `${safeName()}-${n}.stl`, data: new Uint8Array(await exportOne(m.name)) });
+    }
+    const ok = await saveFile(`${safeName()}-parts.zip`, makeZip(files));
+    if (ok) { app.flags.exported = true; checkLesson(); }
+  } catch (e) { toast('Export failed: ' + e.message, 'warn'); }
+}
 $('#exp-stl').onclick = () => exportCAD('stl');
+$('#exp-parts').onclick = () => exportParts();
 $('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };
 $('#open-file').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
