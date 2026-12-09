@@ -44,7 +44,7 @@ const FIELDS = {
   chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
 };
 const SK_TOOLS = [
-  { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.', touch: 'Tap things to select them, then pick a constraint or Dimension. Drag to move; pinch with two fingers to zoom and pan.' },
+  { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.', touch: 'Tap things to select them, then pick a constraint or Dimension. Drag to move; pinch with two fingers to zoom and pan. Tap with two fingers to undo.' },
   { id: 'line', label: 'Line', key: 'L', min: 2, tip: 'Click point by point. Click an existing point (or press Esc) to stop.', touch: 'Drag from point to point (or tap point by point). Tap an existing point, or tap Select, to stop.' },
   { id: 'rect', label: 'Rectangle', key: 'R', min: 1, tip: 'Click two opposite corners. Start on the origin to anchor it.', touch: 'Drag from one corner to the opposite corner. Start on the origin to anchor it.' },
   { id: 'circle', label: 'Circle', key: 'C', min: 2, tip: 'Click the center, then click on the edge.', touch: 'Drag from the center outward.' },
@@ -72,6 +72,7 @@ app.doc = store.get('plato.doc', null) || blankDoc();
 let viewer;
 try { viewer = new Viewer($('#view3d')); 
   viewer.onPick = (h) => onPick(h);
+  viewer.onUndo = () => touchUndo();
   viewer.onFaceDbl = (h) => { if (app.level >= 2 && app.mode === '3d' && !app.pick) sketchOnFace(null, h); };
 }
 catch {
@@ -87,6 +88,7 @@ const editor = new SketchEditor({
   onChange: () => { changed(); },
   onStatus: (st) => { sketchStatus(st); },
   onSelection: () => updateSketchToolbar(),
+  onUndo: () => touchUndo(),
   toast,
 });
 viewer.onResize = () => { if (app.mode === 'sketch') { editor.camera(); editor.render(); } };
@@ -216,7 +218,8 @@ function restore(json) {
   if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.solve(); editor.render(); } else exitSketch(); }
   changed(); renderProps();
 }
-function doUndo() { if (!app.undo.length) return; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); }
+function doUndo() { if (!app.undo.length) return false; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); return true; }
+function touchUndo() { toast(doUndo() ? 'Undone' : 'Nothing to undo', 'info'); }
 function doRedo() { if (!app.redo.length) return; app.undo.push(JSON.stringify(app.doc)); restore(app.redo.pop()); }
 
 const newFid = () => 'f' + Math.random().toString(36).slice(2, 8);
@@ -507,6 +510,7 @@ $('#sk-fit').onclick = () => editor.fit();
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => viewer.view(b.dataset.view)));
 $('#level').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (b) setLevel(+b.dataset.l); });
 $('#btn-undo').onclick = doUndo; $('#btn-redo').onclick = doRedo;
+$('#sk-undo').onclick = touchUndo; $('#sk-redo').onclick = doRedo; $('#v-undo').onclick = touchUndo;
 
 document.addEventListener('keydown', (e) => {
   const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
@@ -565,6 +569,7 @@ async function welcome() {
 }
 
 // ---------------------------------------------------------------- boot
+if (matchMedia('(pointer: coarse)').matches) { app.touch = true; document.body.classList.add('touch'); }
 document.addEventListener('pointerdown', (e) => { const t = e.pointerType === 'touch'; if (t !== !!app.touch) { app.touch = t; document.body.classList.toggle('touch', t); updateSketchToolbar(); } }, true);
 const firstRun = !app.level;
 setLevel(app.level || 1); lessonsMenu();

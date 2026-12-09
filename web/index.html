@@ -178,6 +178,8 @@ body.picking #pickbar{display:flex}
 #sketch .face-outline{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:2 3;fill:none;opacity:.8}
 #sk-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;max-width:min(640px,calc(100% - 24px));background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:7px 12px;font-size:13px;display:none;text-align:center}
 body.sketching #sk-hint{display:block}
+@media (hover:none){.btn.primary:hover,.addb.main:hover{background:var(--ink)}.addb:not(.main):hover,.tb:hover:not(:disabled):not(.on),.ib:hover,.seg button:not(.on):hover,.btn:not(.primary):hover{background:none}}
+.touch-only{display:none!important}body.touch .touch-only{display:inline-flex!important;align-items:center}body.touch #btn-undo,body.touch #btn-redo{display:inline-grid!important}
 @media (pointer:coarse){.tb{height:40px;padding:0 12px}.ib{width:36px;height:36px}#view-btns button{height:38px}.seg button{height:38px}}
 #popover{position:absolute;z-index:20;width:240px;background:var(--panel);border:1px solid var(--line);border-radius:2px;box-shadow:none;padding:12px}
 .pop-title{font-weight:600}.pop-sub{color:var(--muted);font-size:12px;margin-top:2px}
@@ -205,7 +207,7 @@ body.sketching #coach{bottom:58px}
 <main id="viewport">
   <div id="view3d"></div>
   <svg id="sketch" aria-label="Sketch editor"></svg>
-  <div class="vbar shade" id="view-btns"><button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="right">Right</button></div>
+  <div class="vbar shade" id="view-btns"><button class="touch-only" id="v-undo" title="Undo (or tap with two fingers)">↶ Undo</button><span class="sep touch-only"></span><button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="right">Right</button></div>
   <div class="vbar shade" id="sk-bar">
     <span id="sk-name">Sketch</span><span class="sep"></span>
     <span id="sk-tools"></span><span class="sep"></span>
@@ -214,6 +216,7 @@ body.sketching #coach{bottom:58px}
     <button class="tb" id="sk-cst" data-min="3" title="Construction geometry helps you position things but doesn’t become part of the shape">Construction</button>
     <button class="tb" id="sk-del" title="Delete selection (Delete)">Delete</button>
     <button class="tb" id="sk-fit" title="Zoom to fit">Fit</button>
+    <span class="sep touch-only"></span><button class="tb touch-only" id="sk-undo" title="Undo (or tap with two fingers)">↶ Undo</button><button class="tb touch-only" id="sk-redo" title="Redo">↷</button>
     <button class="btn primary" id="sk-done">Done</button>
   </div>
   <div class="vbar shade" id="pickbar"><span id="pick-txt"></span><button class="btn primary" id="pick-done">Done</button></div>

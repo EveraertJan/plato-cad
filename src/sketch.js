@@ -144,7 +144,7 @@ export class SketchEditor {
   pup(e, cancelled = false) {
     if (e.pointerType === 'touch') {
       this.ptrs.delete(e.pointerId); clearTimeout(this.longT);
-      if (this.gesture) { if (!this.ptrs.size) this.gesture = false; return; }
+      if (this.gesture) { if (!this.ptrs.size) { this.gesture = false; const P = this.pinch; if (P && performance.now() - P.t0 < 300 && P.moved < 12) this.onUndo?.(); } return; }
       if (this.longFired) { this.longFired = false; return; }
       const d = this.downAt; this.downAt = null;
       if (d && !cancelled && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10 && performance.now() - d.t < 300) this.lastTap = { t: performance.now(), x: e.clientX, y: e.clientY };
@@ -163,10 +163,11 @@ export class SketchEditor {
     clearTimeout(this.longT); this.cancelPress(); this.gesture = true;
     const [a, b] = [...this.ptrs.values()]; const r = this.svg.getBoundingClientRect(); const [w, h] = this.size();
     const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-    this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: this.view.scale, u0: this.view.cx + (mx - w / 2) / this.view.scale, v0: this.view.cy - (my - h / 2) / this.view.scale };
+    this.pinch = { t0: performance.now(), moved: 0, a0: { ...a }, b0: { ...b }, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: this.view.scale, u0: this.view.cx + (mx - w / 2) / this.view.scale, v0: this.view.cy - (my - h / 2) / this.view.scale };
   }
   pinchMove() {
     const [a, b] = [...this.ptrs.values()]; const r = this.svg.getBoundingClientRect(); const [w, h] = this.size(); const P = this.pinch;
+    P.moved = Math.max(P.moved, Math.hypot(a.x - P.a0.x, a.y - P.a0.y), Math.hypot(b.x - P.b0.x, b.y - P.b0.y));
     const s = Math.min(200, Math.max(0.05, P.s0 * Math.hypot(a.x - b.x, a.y - b.y) / P.d0));
     const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
     this.view.scale = s; this.view.cx = P.u0 - (mx - w / 2) / s; this.view.cy = P.v0 + (my - h / 2) / s;

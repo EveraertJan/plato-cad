@@ -146,6 +146,12 @@ export class Viewer {
     el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
     el.addEventListener('pointermove', (e) => { if (!this.pickMode || e.buttons) return; const h = this.pickAt(e); const k = h ? h.body + ':' + h.index : ''; if (k !== this._hk) { this._hk = k; this.hover = h; this.drawHighlights(); el.style.cursor = h ? 'pointer' : ''; } });
     let lastTap = null;
+    // two-finger tap = undo (common tablet convention)
+    const tps = new Map(); let two = null;
+    el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') return; tps.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (tps.size === 2) two = { t: performance.now(), start: new Map([...tps].map(([k, v]) => [k, { ...v }])), moved: 0 }; else if (tps.size > 2) two = null; });
+    el.addEventListener('pointermove', (e) => { if (!two || !tps.has(e.pointerId)) return; const s0 = two.start.get(e.pointerId); if (s0) two.moved = Math.max(two.moved, Math.hypot(e.clientX - s0.x, e.clientY - s0.y)); });
+    const endTouch = (e) => { if (e.pointerType !== 'touch') return; tps.delete(e.pointerId); if (!tps.size && two) { if (performance.now() - two.t < 300 && two.moved < 12) this.onUndo?.(); two = null; } };
+    el.addEventListener('pointerup', endTouch); el.addEventListener('pointercancel', endTouch);
     el.addEventListener('pointerup', (e) => {
       const slop = e.pointerType === 'touch' ? 10 : 4;
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > slop) return;
