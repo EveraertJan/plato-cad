@@ -82,15 +82,17 @@ function makeEdge(pts, closed, g1, g2, segs) {
   const e = { type: 'CURVE', a, b, mid, dir: null, pts, closed, faces: [g1, g2], segs, length: L };
   const d = norm(sub(b, a));
   if (!closed && pts.every((p) => len(cross(sub(p, a), d)) < 1e-4 * Math.max(1, L))) { e.type = 'LINE'; e.dir = d; return e; }
-  // circle (or arc) test
-  if (pts.length >= 4) {
-    const c0 = pts.reduce((s, p) => add(s, p, 1 / pts.length), [0, 0, 0]);
-    let n = [0, 0, 0]; for (let i = 1; i < pts.length; i++) n = add(n, cross(sub(pts[i - 1], c0), sub(pts[i], c0)));
-    n = norm(n);
-    const planar = pts.every((p) => Math.abs(dot(sub(p, c0), n)) < 1e-3);
-    if (planar && closed) {
-      const rs = pts.map((p) => len(sub(p, c0))); const r = rs.reduce((s, v) => s + v, 0) / rs.length;
-      if (rs.every((v) => Math.abs(v - r) < Math.max(1e-3, r * 0.01))) { e.type = 'CIRCLE'; e.center = c0; e.axis = n; e.r = r; e.mid = c0; e.dir = n; }
+  // circle test: centre from three well-spaced points, then every point must sit on that radius
+  if (closed && pts.length >= 7) {
+    const q = pts.slice(0, -1); const A = q[0], B = q[Math.floor(q.length / 3)], C = q[Math.floor((2 * q.length) / 3)];
+    const ab = sub(B, A), ac = sub(C, A); const nn = cross(ab, ac); const d2 = 2 * dot(nn, nn);
+    if (d2 > 1e-12) {
+      const t = add(cross(ac, nn).map((x) => x * dot(ab, ab)), cross(nn, ab), dot(ac, ac)).map((x) => x / d2);
+      const c0 = add(A, t); const n = norm(nn);
+      const r = len(sub(A, c0));
+      if (q.every((p) => Math.abs(len(sub(p, c0)) - r) < Math.max(1e-3, r * 0.005) && Math.abs(dot(sub(p, c0), n)) < 1e-3)) {
+        e.type = 'CIRCLE'; e.center = c0; e.axis = n; e.r = r; e.mid = c0; e.dir = n;
+      }
     }
   }
   return e;
@@ -124,5 +126,5 @@ export function displayMesh(topo) {
 }
 
 export function edgePublicInfo(e) {
-  return { type: e.type, a: e.a, b: e.b, mid: e.mid, dir: e.dir };
+  return { type: e.type, a: e.a, b: e.b, mid: e.mid, dir: e.dir, faces: e.faces };
 }

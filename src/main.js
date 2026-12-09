@@ -22,7 +22,7 @@ const TYPES = {
 };
 const DEFAULTS = {
   sketch: () => ({ plane: 'XY', offset: '0', sketch: emptySketch() }),
-  extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false, corner: '0' }),
+  extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false, corner: '0', taper: '100' }),
   box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add', corner: '0' }),
   cylinder: () => ({ d: '10', h: '20', x: '0', y: '0', z: '0', mode: 'add' }),
   shell: () => ({ thickness: '2', open: 'top', body: 'last' }),
@@ -35,7 +35,8 @@ const FIELDS = {
   sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 }],
   extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
-    { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 }],
+    { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
+    { k: 'taper', label: 'Taper: size of the far end', kind: 'expr', unit: '%', min: 2, show: (f) => !f.throughAll, hint: '100 = straight walls · 50 = half size · 0 = a point (pyramid or cone)' }],
   box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
@@ -43,11 +44,11 @@ const FIELDS = {
   chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
 };
 const SK_TOOLS = [
-  { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.' },
-  { id: 'line', label: 'Line', key: 'L', min: 2, tip: 'Click point by point. Click an existing point (or press Esc) to stop.' },
-  { id: 'rect', label: 'Rectangle', key: 'R', min: 1, tip: 'Click two opposite corners. Start on the origin to anchor it.' },
-  { id: 'circle', label: 'Circle', key: 'C', min: 2, tip: 'Click the center, then click on the edge.' },
-  { id: 'polygon', label: 'Polygon', key: 'P', min: 2, tip: 'Click the center, then a corner. Size it with Dimension: the dashed circle sets the corner-to-corner size; two opposite sides give the size across flats (an M3 nut is 5.5 mm across flats; add about 0.3 mm for a nut trap).' },
+  { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.', touch: 'Tap things to select them, then pick a constraint or Dimension. Drag to move; pinch with two fingers to zoom and pan. Tap with two fingers to undo.' },
+  { id: 'line', label: 'Line', key: 'L', min: 2, tip: 'Click point by point. Click an existing point (or press Esc) to stop.', touch: 'Drag from point to point (or tap point by point). Tap an existing point, or tap Select, to stop.' },
+  { id: 'rect', label: 'Rectangle', key: 'R', min: 1, tip: 'Click two opposite corners. Start on the origin to anchor it.', touch: 'Drag from one corner to the opposite corner. Start on the origin to anchor it.' },
+  { id: 'circle', label: 'Circle', key: 'C', min: 2, tip: 'Click the center, then click on the edge.', touch: 'Drag from the center outward.' },
+  { id: 'polygon', label: 'Polygon', key: 'P', min: 2, tip: 'Click the center, then a corner. Size it with Dimension: the dashed circle sets the corner-to-corner size; two opposite sides give the size across flats (an M3 nut is 5.5 mm across flats; add about 0.3 mm for a nut trap).', touch: 'Drag from the center to a corner. Then Dimension the dashed circle (corner to corner) or two opposite sides (across flats).' },
 ];
 const SK_CONS = [
   { id: 'coincident', label: 'Coincident', min: 2, need: 'two points, a point + a line, or two circles', tip: 'Makes points touch (or a point lie on a line / circle).' },
@@ -71,6 +72,7 @@ app.doc = store.get('plato.doc', null) || blankDoc();
 let viewer;
 try { viewer = new Viewer($('#view3d')); 
   viewer.onPick = (h) => onPick(h);
+  viewer.onUndo = () => touchUndo();
   viewer.onFaceDbl = (h) => { if (app.level >= 2 && app.mode === '3d' && !app.pick) sketchOnFace(null, h); };
 }
 catch {
@@ -86,6 +88,7 @@ const editor = new SketchEditor({
   onChange: () => { changed(); },
   onStatus: (st) => { sketchStatus(st); },
   onSelection: () => updateSketchToolbar(),
+  onUndo: () => touchUndo(),
   toast,
 });
 viewer.onResize = () => { if (app.mode === 'sketch') { editor.camera(); editor.render(); } };
@@ -215,7 +218,8 @@ function restore(json) {
   if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.solve(); editor.render(); } else exitSketch(); }
   changed(); renderProps();
 }
-function doUndo() { if (!app.undo.length) return; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); }
+function doUndo() { if (!app.undo.length) return false; app.redo.push(JSON.stringify(app.doc)); restore(app.undo.pop()); return true; }
+function touchUndo() { toast(doUndo() ? 'Undone' : 'Nothing to undo', 'info'); }
 function doRedo() { if (!app.redo.length) return; app.undo.push(JSON.stringify(app.doc)); restore(app.redo.pop()); }
 
 const newFid = () => 'f' + Math.random().toString(36).slice(2, 8);
@@ -252,7 +256,7 @@ function sketchStatus(st) {
   const errs = Object.values(st.dimErrors); if (errs.length) { el.innerHTML = `<span class="dot err"></span> A dimension has a problem: ${esc(errs[0])}`; return; }
   el.innerHTML = st.dof === 0
     ? '<span class="dot ok"></span> <b>Fully defined.</b> Every size and position is decided.'
-    : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="blue">blue</span> geometry can still move. Add dimensions or constraints.`;
+    : `<span class="dot free"></span> <b>Not fully defined:</b> ${st.dof} ${st.dof === 1 ? 'way' : 'ways'} the <span class="unsure">dotted</span> lines can still move. Add dimensions or constraints until they’re solid.`;
   app.sketchState = st;
 }
 function updateSketchToolbar() {
@@ -268,10 +272,10 @@ function updateSketchToolbar() {
   if (s.circles.length) parts.push(`${s.circles.length} circle${s.circles.length > 1 ? 's' : ''}`);
   if (s.constraints.length) parts.push(`${s.constraints.length} constraint${s.constraints.length > 1 ? 's' : ''}`);
   const tool = SK_TOOLS.find((t) => t.id === editor.tool);
-  let hint = tool.tip;
+  let hint = (app.touch && tool.touch) || tool.tip;
   if (editor.tool === 'select' && parts.length) {
     const can = [...(editor.dimPlan() ? ['Dimension'] : []), ...SK_CONS.filter((c) => c.min <= app.level && editor.plan(c.id)).map((c) => c.label)];
-    hint = `Selected ${parts.join(', ')}. ` + (can.length ? `You can use: ${can.join(', ')}.` : 'Nothing fits this selection; click again to deselect.') + ' Press Delete to remove.';
+    hint = `Selected ${parts.join(', ')}. ` + (can.length ? `You can use: ${can.join(', ')}.` : 'Nothing fits this selection; click again to deselect.') + ' ' + (app.touch ? 'Tap Delete to remove.' : 'Press Delete to remove.');
   }
   $('#sk-hint').textContent = hint;
 }
@@ -350,8 +354,8 @@ function renderProps() {
     if (fd.show && !fd.show(f)) return '';
     const v = f[fd.k]; const id = 'fld-' + fd.k;
     if (fd.kind === 'expr') {
-      let hint = ''; if (!(fd.k === 'corner' && String(v ?? '').trim() === '')) { try { const n = evaluate(v, app.scope); hint = String(v).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (e) { hint = `<span class="err">${esc(e.message)}</span>`; } }
-      return `<label class="fld" for="${id}"><span>${fd.label}</span><span class="inp"><input id="${id}" data-k="${fd.k}" value="${esc(v ?? '')}" placeholder="${fd.k === 'corner' ? '0 = sharp' : ''}" spellcheck="false" autocomplete="off"><em>mm</em></span><small class="calc">${hint}</small></label>`;
+      let hint = ''; if (!((fd.k === 'corner' || fd.k === 'taper') && String(v ?? '').trim() === '')) { try { const n = evaluate(v, app.scope); hint = String(v).trim() === fmt(n) ? '' : `= ${fmt(n)}`; } catch (e) { hint = `<span class="err">${esc(e.message)}</span>`; } }
+      return `<label class="fld" for="${id}"><span>${fd.label}</span><span class="inp"><input id="${id}" data-k="${fd.k}" value="${esc(v ?? '')}" placeholder="${fd.k === 'corner' ? '0 = sharp' : fd.k === 'taper' ? '100' : ''}" spellcheck="false" autocomplete="off"><em>${fd.unit || 'mm'}</em></span><small class="calc">${hint}</small>${fd.hint ? `<small class="muted">${fd.hint}</small>` : ''}</label>`;
     }
     if (fd.kind === 'seg') return `<div class="fld"><span>${fd.label}</span><div class="seg" role="group">${fd.opts.filter((o) => !o[2] || app.level >= o[2]).map(([val, lab]) => `<button type="button" data-k="${fd.k}" data-v="${val}" class="${v === val ? 'on' : ''}">${lab}</button>`).join('')}</div></div>`;
     if (fd.kind === 'select') return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${fd.opts.map(([val, lab]) => `<option value="${val}" ${v === val ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>`;
@@ -363,10 +367,10 @@ function renderProps() {
   let extra = '';
   if ((f.type === 'fillet' || f.type === 'chamfer') && f.edges === 'pick') {
     const n = (f.picks || []).length; const picking = app.pick?.fid === f.id;
-    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked` : 'No edges picked yet.'} ${picking ? 'Picked edges are orange.' : ''}</p>`;
+    extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked.` : 'No edges picked yet.'} ${picking ? 'Picked edges show in magenta.' : ''}</p>`;
   }
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
-  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="blue">${st.dof} free</b>`}</p>`; }
+  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
     ${r?.state === 'error' ? `<div class="errbox">${esc(r.error)}</div>` : ''}${r?.note ? `<p class="muted">${esc(r.note)}</p>` : ''}
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
@@ -506,6 +510,7 @@ $('#sk-fit').onclick = () => editor.fit();
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => viewer.view(b.dataset.view)));
 $('#level').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (b) setLevel(+b.dataset.l); });
 $('#btn-undo').onclick = doUndo; $('#btn-redo').onclick = doRedo;
+$('#sk-undo').onclick = touchUndo; $('#sk-redo').onclick = doRedo; $('#v-undo').onclick = touchUndo;
 
 document.addEventListener('keydown', (e) => {
   const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
@@ -564,6 +569,8 @@ async function welcome() {
 }
 
 // ---------------------------------------------------------------- boot
+if (matchMedia('(pointer: coarse)').matches) { app.touch = true; document.body.classList.add('touch'); }
+document.addEventListener('pointerdown', (e) => { const t = e.pointerType === 'touch'; if (t !== !!app.touch) { app.touch = t; document.body.classList.toggle('touch', t); updateSketchToolbar(); } }, true);
 const firstRun = !app.level;
 setLevel(app.level || 1); lessonsMenu();
 $('#btn-lessons').addEventListener('click', lessonsMenu, true);
