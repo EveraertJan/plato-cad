@@ -699,31 +699,45 @@ document.addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- lessons / coach
 function lessonCtx() { return { doc: app.doc, mode: app.mode, sketchFeature: app.mode === 'sketch' ? editor.feature : null, status: app.mode === 'sketch' ? editor.status : null, results: app.results, scope: app.scope, flags: { ...app.flags, dragged: editor.dragged }, picking: !!app.pick }; }
-function startLesson(id) { app.lesson = { id, step: 0 }; store.set('plato.lesson', app.lesson); app.flags.exported = false; editor.dragged = false; $('#coach').hidden = false; $('#coach').classList.remove('min'); renderCoach(); checkLesson(); }
+function startLesson(id) { app.lesson = { id, step: 0, max: 0 }; store.set('plato.lesson', app.lesson); app.flags.exported = false; editor.dragged = false; $('#coach').hidden = false; $('#coach').classList.remove('min'); renderCoach(); checkLesson(); }
+// While a student looks back at earlier steps (review), the coach doesn't jump ahead on its own;
+// it resumes checking once they're back at the furthest step they reached.
 function checkLesson() {
-  const L = app.lesson && LESSONS.find((x) => x.id === app.lesson.id); if (!L || app.lesson.finished) return;
+  const L = app.lesson && LESSONS.find((x) => x.id === app.lesson.id); if (!L || app.lesson.finished || app.lesson.review) return;
   let moved = false;
   while (app.lesson.step < L.steps.length) {
     let ok = false; try { ok = L.steps[app.lesson.step].check(lessonCtx()); } catch { ok = false; }
     if (!ok) break; app.lesson.step++; moved = true;
   }
+  app.lesson.max = Math.max(app.lesson.max || 0, app.lesson.step);
   if (app.lesson.step >= L.steps.length) { app.lesson.finished = true; if (!app.done.includes(L.id)) app.done.push(L.id); store.set('plato.done', app.done); if (L.unlocks > app.level) setLevel(L.unlocks); }
   if (moved) { store.set('plato.lesson', app.lesson); renderCoach(true); }
+}
+function goToStep(k) {
+  const L = LESSONS.find((x) => x.id === app.lesson.id); const n = L.steps.length;
+  app.lesson.max = Math.max(app.lesson.max || 0, app.lesson.step);
+  app.lesson.step = Math.max(0, Math.min(k, n)); app.lesson.finished = app.lesson.step >= n;
+  app.lesson.review = !app.lesson.finished && app.lesson.step < app.lesson.max;
+  if (app.lesson.finished && L.unlocks > app.level) setLevel(L.unlocks);
+  store.set('plato.lesson', app.lesson); renderCoach(); checkLesson();
 }
 function renderCoach(pulse = false) {
   const c = $('#coach'); const L = app.lesson && LESSONS.find((x) => x.id === app.lesson.id);
   if (!L) { c.hidden = true; return; }
   c.hidden = false;
-  const i = app.lesson.step; const n = L.steps.length; const step = L.steps[i];
-  const dots = L.steps.map((_, k) => `<i class="${k < i ? 'd' : k === i ? 'c' : ''}"></i>`).join('');
+  const i = app.lesson.step; const n = L.steps.length; const step = L.steps[i]; const max = Math.max(app.lesson.max || 0, i);
+  const dots = L.steps.map((_, k) => `<button type="button" class="${k < i ? 'd' : k === i ? 'c' : ''}" data-step="${k}" ${k > max ? 'disabled' : ''} title="Step ${k + 1}"></button>`).join('');
   const next = LESSONS[LESSONS.indexOf(L) + 1];
+  const back = `<button class="lnk" id="coach-back" ${i === 0 && !app.lesson.finished ? 'hidden' : ''}>← Back</button>`;
   c.innerHTML = `<div class="ch"><b>${esc(L.title)}</b><span class="dots">${dots}</span><button class="ib" id="coach-min" title="Minimise">–</button><button class="ib" id="coach-x" title="Stop lesson">✕</button></div>
-    ${app.lesson.finished ? `<p>${L.done}</p><div class="cbtn">${next ? `<button class="btn primary" id="coach-next">Next lesson: ${esc(next.title)}</button>` : ''}<button class="btn" id="coach-close">Close</button></div>`
-    : `${i === 0 ? `<p class="intro">${L.intro}</p>` : ''}<p class="step"><span class="num">${i + 1}/${n}</span> ${step.text}</p><div class="cbtn"><button class="lnk" id="coach-skip">${step.skip ? 'Next' : 'Skip this step'}</button></div>`}`;
+    ${app.lesson.finished ? `<p>${L.done}</p><div class="cbtn">${back}<span class="grow"></span>${next ? `<button class="btn primary" id="coach-next">Next lesson: ${esc(next.title)}</button>` : ''}<button class="btn" id="coach-close">Close</button></div>`
+    : `${i === 0 ? `<p class="intro">${L.intro}</p>` : ''}<p class="step"><span class="num">${i + 1}/${n}</span> ${step.text}</p>${app.lesson.review ? '<p class="review">You’re looking back at an earlier step.</p>' : ''}<div class="cbtn">${back}<span class="grow"></span><button class="lnk" id="coach-skip">${app.lesson.review ? 'Next →' : step.skip ? 'Next' : 'Skip this step'}</button></div>`}`;
   if (pulse) { c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse'); }
   $('#coach-x').onclick = () => { app.lesson = null; store.set('plato.lesson', null); c.hidden = true; };
   $('#coach-min').onclick = () => c.classList.toggle('min');
-  $('#coach-skip') && ($('#coach-skip').onclick = () => { app.lesson.step++; store.set('plato.lesson', app.lesson); if (app.lesson.step >= n) { app.lesson.finished = true; if (L.unlocks > app.level) setLevel(L.unlocks); } renderCoach(); checkLesson(); });
+  $('#coach-back').onclick = () => goToStep(app.lesson.step - 1);
+  c.querySelectorAll('[data-step]').forEach((b) => { b.onclick = () => goToStep(+b.dataset.step); });
+  $('#coach-skip') && ($('#coach-skip').onclick = () => goToStep(app.lesson.step + 1));
   $('#coach-next') && ($('#coach-next').onclick = () => startLesson(next.id));
   $('#coach-close') && ($('#coach-close').onclick = () => { app.lesson = null; store.set('plato.lesson', null); c.hidden = true; });
 }
