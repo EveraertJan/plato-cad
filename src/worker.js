@@ -92,10 +92,10 @@ function syncRefPoints(sk, pts) {
 const ROT_TO_Z = { // rotation (column-major Mat4) that maps the open direction onto +Z
   top: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   bottom: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1],
-  front: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1],
-  back: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
-  left: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1],
-  right: [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1],
+  front: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1], // -Y → +Z
+  back: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1], //  +Y → +Z
+  left: [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1], //  -X → +Z
+  right: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1], // +X → +Z
 };
 const transpose3 = (m) => [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1];
 
@@ -348,7 +348,7 @@ export function build(doc) {
   }
   const meshes = bodies.map((b) => {
     const topo = topoOf(b.shape); const dm = displayMesh(topo); const el = edgeLines(topo);
-    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
+    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), area: b.shape.surfaceArea(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
   });
   // free WASM memory of everything except the final bodies
   const keep = new Set(bodies.map((b) => b.shape));
@@ -356,6 +356,26 @@ export function build(doc) {
   arena = arena.filter((x) => { if (keep.has(x)) return true; try { x.delete(); } catch { /* */ } return false; });
   lastBodies = bodies;
   return { results, meshes, paramErrors, scope };
+}
+
+// Cross-section: the cut face of every part at a plane across X, Y or Z
+const AXIS_ROT = { x: ROT_TO_Z.right, y: ROT_TO_Z.back, z: ROT_TO_Z.top };
+export function section(axis, pos) {
+  const R = AXIS_ROT[axis]; const Rinv = transpose3(R);
+  const toWorld = (x, y, z) => [Rinv[0] * x + Rinv[4] * y + Rinv[8] * z, Rinv[1] * x + Rinv[5] * y + Rinv[9] * z, Rinv[2] * x + Rinv[6] * y + Rinv[10] * z];
+  const keep = []; const out = [];
+  for (const b of lastBodies) {
+    const s = b.shape.transform(R); const sec = s.slice(pos); keep.push(s, sec);
+    if (sec.isEmpty()) { out.push({ name: b.name, vertices: new Float32Array(0), triangles: new Uint32Array(0), lines: new Float32Array(0) }); continue; }
+    const slab = sec.extrude(0.0005); const m1 = slab.translate([0, 0, pos - 0.00025]); const m2 = m1.transform(Rinv); keep.push(slab, m1, m2);
+    const mesh = m2.getMesh(); const np = mesh.numProp; const P = mesh.vertProperties; const vtx = new Float32Array((P.length / np) * 3);
+    for (let i = 0, j = 0; i < P.length; i += np, j += 3) { vtx[j] = P[i]; vtx[j + 1] = P[i + 1]; vtx[j + 2] = P[i + 2]; }
+    const lines = [];
+    for (const poly of sec.toPolygons()) for (let k = 0; k < poly.length; k++) { const a = poly[k], c = poly[(k + 1) % poly.length]; lines.push(...toWorld(a[0], a[1], pos), ...toWorld(c[0], c[1], pos)); }
+    out.push({ name: b.name, vertices: vtx, triangles: Uint32Array.from(mesh.triVerts), lines: Float32Array.from(lines) });
+  }
+  for (const x of keep) { try { x.delete(); } catch { /* */ } }
+  return out;
 }
 
 export function exportSTL(which = 'all') {
@@ -386,6 +406,9 @@ if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof self.
       const t0 = performance.now(); const out = build(msg.doc);
       const transfer = out.meshes.flatMap((m) => [m.vertices.buffer, m.normals.buffer, m.triangles.buffer, m.lines.buffer, m.faceGroups.buffer, m.edgeGroups.buffer]);
       postMessage({ type: 'built', id: msg.id, ...out, ms: performance.now() - t0 }, transfer);
+    } else if (msg.type === 'section') {
+      const caps = section(msg.axis, msg.pos);
+      postMessage({ type: 'sectioned', id: msg.id, caps }, caps.flatMap((c) => [c.vertices.buffer, c.triangles.buffer, c.lines.buffer]));
     } else if (msg.type === 'export') {
       const buf = exportSTL(msg.which || 'all');
       postMessage({ type: 'exported', id: msg.id, format: 'stl', buf }, [buf]);

@@ -11,12 +11,18 @@ export const PLANE_BASIS = {
   YZ: { u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0], label: 'Right' },
 };
 // Stippled ink rendering: lit areas stay paper-white, shade becomes dots (denser = darker).
-const STIPPLE_VS = `varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const STIPPLE_VS = `#include <clipping_planes_pars_vertex>
+varying vec3 vN;
+void main(){ vN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
+#include <clipping_planes_vertex>
+}`;
 const STIPPLE_FS = `
+#include <clipping_planes_pars_fragment>
 uniform vec3 ink; uniform vec3 paper; uniform float ghost; uniform float cell; uniform float seed;
 varying vec3 vN;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + seed) * 43758.5453); }
 void main(){
+#include <clipping_planes_fragment>
   vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
   vec3 L = normalize(vec3(-0.5, 0.6, 0.8));
   float light = 0.22 + 0.78 * max(dot(n, L), 0.0);
@@ -37,15 +43,24 @@ void main(){
   gl_FragColor = vec4(mix(paper, ink, m * 0.75), 1.0);
 }`;
 // Thin silhouette outline: back faces pushed outward by a fixed number of pixels (inverted hull)
-const HULL_VS = `uniform float thickness; uniform vec2 resolution;
+const HULL_VS = `#include <clipping_planes_pars_vertex>
+uniform float thickness; uniform vec2 resolution;
 void main(){
-  vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+#include <clipping_planes_vertex>
+  vec4 clip = projectionMatrix * mvPosition;
   vec4 cn = projectionMatrix * vec4(normalMatrix * normal, 0.0);
   vec2 dir = cn.xy; float l = length(dir); dir = l > 1e-6 ? dir / l : vec2(0.0);
   clip.xy += dir * thickness * 2.0 / resolution * clip.w;
   gl_Position = clip;
 }`;
-const HULL_FS = `uniform vec3 ink; uniform float opacity; void main(){ gl_FragColor = vec4(ink, opacity); }`;
+const HULL_FS = `#include <clipping_planes_pars_fragment>
+uniform vec3 ink; uniform float opacity; void main(){
+#include <clipping_planes_fragment>
+ gl_FragColor = vec4(ink, opacity); }`;
+// Section caps: the cut face, hatched at 45° like an engineering drawing
+const HATCH_VS = `void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const HATCH_FS = `uniform vec3 ink; uniform vec3 paper; uniform float spacing; void main(){ float d = mod(gl_FragCoord.x + gl_FragCoord.y, spacing); float a = 1.0 - smoothstep(0.5, 1.3, min(d, spacing - d)); gl_FragColor = vec4(mix(paper, ink, a * 0.75), 1.0); }`;
 const cssColor = (expr) => { const el = document.createElement('i'); el.style.color = expr; el.style.display = 'none'; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return new THREE.Color(c); };
 
 export class Viewer {
@@ -112,11 +127,11 @@ export class Viewer {
       geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
-      const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
+      const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, clipping: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
         uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 3.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
       grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
       const pr = this.renderer.getPixelRatio();
-      const hull = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HULL_VS, fragmentShader: HULL_FS, side: THREE.BackSide, transparent: ghost,
+      const hull = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HULL_VS, fragmentShader: HULL_FS, side: THREE.BackSide, transparent: ghost, clipping: true,
         uniforms: { ink: { value: this.ink.clone() }, opacity: { value: ghost ? 0.4 : 1 }, thickness: { value: 1.1 * pr }, resolution: { value: new THREE.Vector2(this.host.clientWidth * pr, this.host.clientHeight * pr) } } }));
       hull.userData.hull = true; hull.renderOrder = -1; grp.add(hull);
       if (ghost) { const depth = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); depth.renderOrder = -2; grp.add(depth); }
@@ -125,7 +140,7 @@ export class Viewer {
       grp.visible = !m.hidden;
       this.models.add(grp);
     });
-    this.hover = null; this._hk = ''; this.drawHighlights(); this.render();
+    this.hover = null; this._hk = ''; this.applyClip(); this.drawHighlights(); this.render();
   }
   setOverlayLines(segs3d, color = this.hlColor?.getHex() ?? 0xe6007e) {
     for (const c of [...this.overlay.children]) { c.geometry.dispose(); c.material.dispose(); this.overlay.remove(c); }
@@ -155,6 +170,35 @@ export class Viewer {
     this.camera = o; this.controls.enabled = false; this.grid.visible = false; this.render();
   }
   exitSketchCamera() { this.camera = this.persp; this.controls.enabled = true; this.grid.visible = true; this.render(); }
+  // ---- section view ---------------------------------------------------------
+  // sec = {axis: 'x'|'y'|'z', pos, flip} or null. Keeps the far half, so you look into the part.
+  setSection(sec) {
+    this.section = sec;
+    if (sec) {
+      const n = { x: [-1, 0, 0], y: [0, 1, 0], z: [0, 0, -1] }[sec.axis].map((v) => (sec.flip ? -v : v));
+      const k = { x: 0, y: 1, z: 2 }[sec.axis];
+      this.clipPlane = this.clipPlane || new THREE.Plane();
+      this.clipPlane.normal.set(...n); this.clipPlane.constant = -n[k] * sec.pos;
+    }
+    this.renderer.localClippingEnabled = !!sec; this.applyClip(); this.render();
+  }
+  applyClip() {
+    const planes = this.section ? [this.clipPlane] : null;
+    this.models.traverse((o) => { if (!o.material) return; const had = !!o.material.clippingPlanes?.length; o.material.clippingPlanes = planes; if (had !== !!planes) o.material.needsUpdate = true; });
+  }
+  setCaps(caps) {
+    if (!this.caps) { this.caps = new THREE.Group(); this.scene.add(this.caps); }
+    for (const c of [...this.caps.children]) { c.geometry.dispose(); c.material.dispose(); this.caps.remove(c); }
+    const pr = this.renderer.getPixelRatio(); const w = this.host.clientWidth, h = this.host.clientHeight;
+    for (const c of caps || []) {
+      if (!c.triangles.length) continue;
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(c.vertices, 3)); geo.setIndex(new THREE.BufferAttribute(c.triangles, 1));
+      const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HATCH_VS, fragmentShader: HATCH_FS, side: THREE.DoubleSide, uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, spacing: { value: 6 * pr } } }));
+      this.caps.add(m);
+      if (c.lines.length) { const lg = new LineSegmentsGeometry(); lg.setPositions(Array.from(c.lines)); const lm = new LineMaterial({ color: this.ink.getHex(), linewidth: 1.5 }); lm.resolution.set(w, h); this.caps.add(new LineSegments2(lg, lm)); }
+    }
+    this.render();
+  }
   // ---- picking -------------------------------------------------------------
   initPicking() {
     this.hl = new THREE.Group(); this.hl.renderOrder = 20; this.scene.add(this.hl);
