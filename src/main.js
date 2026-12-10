@@ -21,7 +21,7 @@ const TYPES = {
   chamfer: { label: 'Chamfer', icon: '◸', min: 2, help: 'Bevels edges at 45°. A small one on the bottom edge stops the first layer from bulging; on a hole it makes a countersink.' },
 };
 const DEFAULTS = {
-  sketch: () => ({ plane: 'XY', offset: '0', sketch: emptySketch() }),
+  sketch: () => ({ plane: 'XY', offset: '0', shiftX: '0', shiftY: '0', sketch: emptySketch() }),
   extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false, corner: '0', taper: '100' }),
   box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add', corner: '0' }),
   cylinder: () => ({ d: '10', h: '20', x: '0', y: '0', z: '0', mode: 'add' }),
@@ -32,7 +32,8 @@ const DEFAULTS = {
 const EDGE_OPTS = [['pick', 'Pick in 3D', 2], ['vertical', 'Vertical'], ['top', 'Top'], ['bottom', 'Bottom'], ['all', 'All']];
 const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New body', 3]];
 const FIELDS = {
-  sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 }],
+  sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 },
+    { k: 'shiftX', label: 'Move sideways (sketch X)', kind: 'expr', min: 2 }, { k: 'shiftY', label: 'Move up/down (sketch Y)', kind: 'expr', min: 2, hint: 'Moves the whole sketch; its own constraints stay as they are.' }],
   extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
     { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
@@ -146,7 +147,8 @@ function frameFor(f) {
   const r = app.results[f.id]; if (r?.frame) return r.frame;
   let base = f.plane === 'face' ? f.face?.frame : NAMED[f.plane || 'XY']; base = base || NAMED.XY;
   let off = 0; try { off = evaluate(f.offset || 0, app.scope); } catch { /* */ }
-  return { ...base, o: base.o.map((v, k) => v + base.n[k] * off) };
+  let sx = 0, sy = 0; try { sx = evaluate(f.shiftX || 0, app.scope); sy = evaluate(f.shiftY || 0, app.scope); } catch { /* */ }
+  return { ...base, o: base.o.map((v, k) => v + base.n[k] * off + base.x[k] * sx + base.y[k] * sy) };
 }
 // face reference points come back from the kernel; store them so the sketch can use them
 function syncRefs(results) {
@@ -269,6 +271,19 @@ function addFeature(type) {
   renderProps();
   if (type === 'sketch') enterSketch(f.id);
 }
+// Copy a sketch right after the original and place it beside it (moved along the sketch's own X)
+function duplicateSketch(f) {
+  if (app.mode === 'sketch') exitSketch();
+  const pts = f.sketch.points.filter((p) => !p.ref); const rs = f.sketch.circles.map((c) => { const p = f.sketch.points.find((q) => q.id === c.c); return [p.x - c.r, p.x + c.r]; });
+  const xs = [...pts.map((p) => p.x), ...rs.flat()]; const width = xs.length ? Math.max(...xs) - Math.min(...xs) : 20;
+  let cur = 0; try { cur = evaluate(f.shiftX || 0, app.scope); } catch { /* */ }
+  const copy = JSON.parse(JSON.stringify(f)); copy.id = newFid();
+  let n = 2; while (app.doc.features.some((x) => x.name === `${f.name} (${n})`)) n++; copy.name = `${f.name} (${n})`;
+  copy.shiftX = fmt(cur + Math.max(5, width) + 10); copy.shiftY = f.shiftY || '0';
+  mutate(() => { app.doc.features.splice(app.doc.features.indexOf(f) + 1, 0, copy); app.selectedId = copy.id; });
+  renderProps(); showSelectedSketch();
+  toast(`Copied and moved ${copy.shiftX} mm to the side. Change “Move sideways” to place it; Extrude it to make it solid.`, 'info');
+}
 function nextName(type) { let n = 1; while (app.doc.features.some((f) => f.name === `${TYPES[type].label} ${n}`)) n++; return `${TYPES[type].label} ${n}`; }
 
 // ---------------------------------------------------------------- sketch mode
@@ -363,7 +378,7 @@ function renderHistory() {
     else if (f.type === 'sketch' && !note) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
     const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', isHidden(f) ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
     return `<li class="${cls}" data-id="${f.id}" tabindex="0"${isHidden(f) ? ` title="Belongs to a hidden part: ${esc([...partsOf.get(f.id)].join(', '))}"` : ''}><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
-      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === app.doc.features.length - 1 ? 'disabled' : ''}>↓</button><button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
+      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === app.doc.features.length - 1 ? 'disabled' : ''}>↓</button>${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
   }).join('');
 }
 $('#history').addEventListener('click', (e) => {
@@ -371,6 +386,7 @@ $('#history').addEventListener('click', (e) => {
   const i = app.doc.features.findIndex((f) => f.id === id);
   if (act === 'del') { if (app.mode === 'sketch' && editor.feature.id === id) exitSketch(); mutate(() => { app.doc.features.splice(i, 1); if (app.selectedId === id) app.selectedId = null; }); renderProps(); return; }
   if (act === 'up' || act === 'down') { const j = act === 'up' ? i - 1 : i + 1; mutate(() => { const a = app.doc.features; [a[i], a[j]] = [a[j], a[i]]; }); return; }
+  if (act === 'dup') { duplicateSketch(app.doc.features[i]); return; }
   if (act === 'sup') { mutate(() => { app.doc.features[i].suppressed = !app.doc.features[i].suppressed; }); return; }
   if (app.mode === 'sketch' && editor.feature.id !== id) exitSketch();
   if (app.pick && app.pick.fid !== id) stopPick();
@@ -450,11 +466,13 @@ function renderProps() {
     extra = `<button class="btn ${picking ? '' : 'primary'} wide" id="pick-edges">${picking ? 'Done picking' : n ? 'Change picked edges' : 'Pick edges in 3D'}</button><p class="muted">${n ? `${n} edge${n > 1 ? 's' : ''} picked.` : 'No edges picked yet.'} ${picking ? 'Picked edges show in magenta.' : ''}</p>`;
   }
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
-  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra = `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
+  if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra += `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
+  if (f.type === 'sketch' && app.level >= 2) extra += `<button class="btn wide" id="dup-sketch">⧉ Duplicate sketch</button>`;
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
     <div id="prop-status">${status}</div>
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
   $('#edit-sketch')?.addEventListener('click', () => enterSketch(f.id));
+  $('#dup-sketch')?.addEventListener('click', () => duplicateSketch(f));
   $('#pick-edges')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('edge', f.id)));
   $('#pick-face')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('face', f.id)));
 }

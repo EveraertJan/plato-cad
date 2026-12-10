@@ -279,6 +279,7 @@ export function build(doc) {
           const fr = faceSketchRefs(topo, idx, frame); refPts = syncRefPoints(sk, fr.pts); outline = fr.outline;
         } else frame = { ...NAMED[f.plane || 'XY'] };
         frame = { ...frame, o: add(frame.o, frame.n, v(f.offset || 0, 'Offset')) };
+        { const sx = v(f.shiftX || 0, 'Shift X'), sy = v(f.shiftY || 0, 'Shift Y'); if (sx || sy) frame = { ...frame, o: add(add(frame.o, frame.x, sx), frame.y, sy) }; } // move the whole sketch, constraints untouched
         const st = solveSketch(sk, scope);
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);
