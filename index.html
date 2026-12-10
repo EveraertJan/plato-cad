@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plato · parametric CAD for students</title>
+<meta name="claude:search" content="Plato is a browser-based parametric CAD tool for students, a mix of Tinkercad and Onshape, drawn like an ink technical drawing with stippled shading. You sketch 2D shapes, add constraints and dimensions until they are fully defined, then extrude, shell, round and chamfer them into printable parts, with a history tree and named parameters. Guided lessons and levels introduce the tools step by step. Parts export as STL for 3D printing; the project file records every step.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,700;112,800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm workshop tool: exact, friendly, never busy. One thing to do at a time.
+   IDEA: an engineer's ink drawing: thin black rules, shading done by stippling, undecided lines dotted, decided lines solid.
+   PICTURE: the viewport itself: the part rendered as a stippled ink drawing, or the sketch sheet with live dimensions.
+   COLOUR and TYPE: white paper, black ink; buttons and calls to action are black. One magenta (#e6007e), only on selected lines, to pull the eye. Archivo wide for the wordmark, Inter for UI.
+   LAYOUT: steps on the left (history), the sheet in the middle, the selected step’s settings on the right; a coach card floats over the sheet. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#141414);--panel:var(--bg);--sheet:var(--bg);--ink:light-dark(#111111,#ededed);--muted:light-dark(#5a5a5a,#a6a6a6);
+ --line:var(--ink);--faint:light-dark(#d4d4d4,#3a3a3a);--free:var(--ink);--accent:var(--ink);--accent-ink:var(--bg);--ok:var(--ink);--err:var(--ink);
+ --hl:light-dark(#e6007e,#ff4fb0);
+ --dim:var(--ink);
+ --stip:radial-gradient(circle,color-mix(in srgb,var(--ink) 35%,transparent) .45px,transparent .8px) 0 0/4px 4px;
+ --stip-light:radial-gradient(circle,color-mix(in srgb,var(--ink) 25%,transparent) .45px,transparent .8px) 0 0/5px 5px;
+ --stip-dense:radial-gradient(circle,color-mix(in srgb,var(--ink) 40%,transparent) .5px,transparent .9px) 0 0/3px 3px;
+ --hover:var(--stip-light)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+.btn{height:36px;padding:0 14px;border-radius:2px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--hover)}.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.btn.primary:hover{background:color-mix(in srgb,var(--ink) 80%,var(--bg))}
+.btn.wide{width:100%;margin-top:14px;height:42px}
+.ib{width:28px;height:28px;border:0;background:none;border-radius:2px;cursor:pointer;color:var(--muted);display:inline-grid;place-items:center}.ib:hover{background:var(--hover);color:var(--ink)}.ib:disabled{opacity:.3;cursor:default}
+:focus-visible{outline:1px solid var(--ink);outline-offset:2px}
+.muted{color:var(--muted)}.unsure{text-decoration:underline dotted 1px;text-underline-offset:3px}.ok{color:var(--ok)}.err{color:var(--err)}
+/* stippled drop shade for anything that floats */
+.shade::after{content:'';position:absolute;left:5px;top:5px;width:100%;height:100%;pointer-events:none;background:var(--stip);clip-path:polygon(calc(100% - 5px) 0,100% 0,100% 100%,0 100%,0 calc(100% - 5px),calc(100% - 5px) calc(100% - 5px))}
+body[data-level="1"] [data-min="2"],body[data-level="1"] [data-min="3"],body[data-level="2"] [data-min="3"]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-level="1">
+<style>
+.app{display:grid;height:100%;grid-template:"top top top" 54px "left view right" 1fr "left status right" 34px / 264px 1fr 292px}
+header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:8px;font:800 19px/1 Archivo,Inter,sans-serif;font-stretch:112%;letter-spacing:-.01em}
+.brand svg{width:26px;height:26px}
+#docname{border:1px solid transparent;border-radius:2px;padding:5px 8px;background:none;width:170px;font-weight:500}#docname:hover,#docname:focus{border-color:var(--line)}
+.spacer{flex:1}
+#level{display:flex;align-items:center;gap:2px;padding:2px;border-radius:2px;border:1px solid var(--ink)}
+#level span{padding:0 6px 0 4px;color:var(--muted);font-size:12px}
+#level button{border:0;background:none;height:28px;min-width:30px;border-radius:2px;cursor:pointer;font-weight:600;color:var(--muted)}
+#level button.on{background:var(--ink);color:var(--bg)}
+.mwrap{position:relative}
+.menu{position:absolute;right:0;top:42px;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:2px;box-shadow:none;padding:6px;min-width:230px}
+.mi{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:2px;cursor:pointer}.mi:hover{background:var(--hover)}
+.mi small{display:block;color:var(--muted);font-size:12px}
+@media (max-width:600px){header{gap:5px;padding:0 8px}header .btn{padding:0 9px}.brand{font-size:0;gap:0}#level button{min-width:26px}}
+@media (max-width:900px){.app{grid-template:"top" 54px "view" 58vh "status" auto "left" auto "right" auto / 100%;height:auto;min-height:100%}body{overflow:auto}#docname,.hide-s{display:none}}
+</style>
+<div class="app">
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 28 10v12L16 29 4 22V10z" fill="var(--ink)"/><path d="M16 3v13l12-6M16 16 4 10M16 16v13" stroke="var(--bg)" stroke-width="1.6" fill="none" opacity=".85"/></svg>Plato</div>
+  <input id="docname" aria-label="Part name" spellcheck="false">
+  <button class="ib hide-s" id="btn-undo" title="Undo (Ctrl+Z)">↶</button><button class="ib hide-s" id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+  <div class="spacer"></div>
+  <div id="level" role="group" aria-label="Level"><span class="hide-s">Level</span><button data-l="1" title="Level 1 · First steps">1</button><button data-l="2" title="Level 2 · Making things">2</button><button data-l="3" title="Level 3 · Everything">3</button></div>
+  <div class="mwrap"><button class="btn" id="btn-lessons" data-menu="m-lessons">Lessons</button><div class="menu shade" id="m-lessons" hidden><div id="lessons-list"></div></div></div>
+  <div class="mwrap"><button class="btn" data-menu="m-file">File</button><div class="menu shade" id="m-file" hidden>
+    <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button></div></div>
+  <div class="mwrap"><button class="btn primary" data-menu="m-exp">Export</button><div class="menu shade" id="m-exp" hidden>
+    <button class="mi" id="exp-stl"><b>STL, all parts</b><small>One file for your slicer and 3D printer</small></button><button class="mi" id="exp-parts"><b>STL, each part separately</b><small>One file per part (e.g. box and lid), in a .zip</small></button><button class="mi" id="exp-svg"><b>Face as SVG</b><small>Click a flat face: its outline, 1:1 in mm (laser cutter, drawings)</small></button></div></div>
+  <input type="file" id="open-file" accept=".json,application/json" hidden>
+</header>
+
+<style>
+aside{background:var(--panel);overflow:auto}
+#left{grid-area:left;border-right:1px solid var(--line);padding:12px}
+#right{grid-area:right;border-left:1px solid var(--line);padding:14px}
+#cons-panel{display:none;margin-top:18px;border-top:1px solid var(--ink);padding-top:4px}body.sketching #cons-panel{display:block}
+#cons-list{list-style:none;margin:0;padding:0}
+#cons-list li{display:flex;align-items:center;gap:4px;padding:6px 4px 6px 8px;border:1px solid transparent;border-radius:2px;cursor:pointer}
+#cons-list li+li{border-top-color:var(--faint)}
+#cons-list li.on{border-color:var(--ink)}
+#cons-list li:not(.empty):hover{background:var(--hover)}
+#cons-list .cn{flex:1;display:grid;line-height:1.3}#cons-list .cn b{font-weight:600;font-size:13.5px}#cons-list .cn small{color:var(--muted);font-size:12px}
+#cons-list .val{font-weight:500}
+@media (pointer:coarse){#cons-list li{padding:9px 4px 9px 10px}}
+h3{font-size:12px;font-weight:600;color:var(--muted);margin:18px 0 8px;display:flex;align-items:center;justify-content:space-between}
+h3:first-child{margin-top:2px}
+#add{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.addb{display:flex;align-items:center;gap:7px;height:38px;padding:0 10px;border:1px solid var(--line);border-radius:2px;background:var(--panel);cursor:pointer;font-weight:500}
+.addb:not(.main):hover{background:var(--hover)}.addb.main:hover{background:color-mix(in srgb,var(--ink) 80%,var(--bg))}
+.addb.main{grid-column:1/-1;background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.addb .ico{width:18px;text-align:center}
+#history,#bodies{list-style:none;margin:0;padding:0}
+#history li{display:flex;align-items:flex-start;gap:8px;padding:7px 6px 7px 8px;border-radius:2px;cursor:pointer;border:1px solid transparent}
+#history li.sel{background:var(--bg);border-color:var(--ink)}
+#history li:not(.sel):hover{background:var(--bg);border-color:var(--faint)}
+#history li.editing{border-color:var(--ink);border-style:dashed}
+#history li.off .nm{opacity:.45;text-decoration:line-through}
+#history li.hid .ico,#history li.hid .nm{opacity:.38}
+#history li.bad .ico{color:var(--err)}
+#history .ico{width:20px;text-align:center;font-size:15px;line-height:28px}
+#history .nm{flex:1;line-height:1.3;padding-top:5px}
+#history .acts{display:flex;opacity:0}#history li:hover .acts,#history li.sel .acts{opacity:1}
+.note{font-size:12px;margin-top:2px}.note.free{color:var(--muted);text-decoration:underline dotted 1px;text-underline-offset:3px}.note.err{color:var(--ink)}.note.err::before{content:'⚠ '}
+.empty{color:var(--muted);padding:6px 2px;font-size:13px}
+.prm{display:grid;grid-template-columns:minmax(0,1fr) 12px minmax(0,1fr) 34px 26px;align-items:center;gap:3px;margin-bottom:4px}
+.prm input{height:30px;border:1px solid var(--faint);border-radius:2px;padding:0 7px;background:var(--bg);width:100%}
+.pn{font-weight:600}.eq{color:var(--muted);text-align:center}.pv{font-size:12px;color:var(--muted);text-align:right}.pv.err{color:var(--err);font-weight:700}
+#add-param{height:24px;border:0;background:none;color:var(--free);cursor:pointer;font-weight:600;font-size:12px}
+#bodies li{display:flex;justify-content:space-between;gap:6px;padding:4px 2px;font-size:13px}
+.ph{display:flex;align-items:center;gap:8px}.ph .ico{font-size:18px;width:24px;text-align:center}
+.fname{flex:1;font-size:17px;font-weight:600;border:1px solid transparent;border-radius:2px;padding:4px 6px;background:none}.fname:hover,.fname:focus{border-color:var(--line)}
+#props p{margin:6px 0 0}.empty-props .big{font-size:16px;color:var(--ink);margin-top:4px}
+.errbox{margin-top:12px;padding:10px 12px;border-radius:2px;border:1px dashed var(--ink);color:var(--ink);font-weight:500}.errbox::before{content:'⚠ '}
+.fields{margin-top:12px;display:grid;gap:12px}
+.fld{display:grid;gap:5px}.fld>span{font-size:12px;font-weight:600;color:var(--muted)}
+.inp{display:flex;align-items:center;border:1px solid var(--faint);border-radius:2px;background:var(--bg)}
+.inp:focus-within{border-color:var(--ink)}
+.inp input{flex:1;border:0;background:none;height:38px;padding:0 10px;font-size:16px;outline:none}
+.inp em{font-style:normal;color:var(--muted);padding-right:10px;font-size:13px}
+.calc{font-size:12px;color:var(--muted);min-height:0}
+select{height:38px;border:1px solid var(--faint);border-radius:2px;background:var(--bg);padding:0 8px;font-size:15px}
+.seg{display:flex;flex-wrap:wrap;gap:0;padding:0;border:1px solid var(--ink);border-radius:2px}
+.seg button{flex:1 0 auto;border:0;background:none;height:32px;border-radius:2px;cursor:pointer;color:var(--muted);font-weight:500;padding:0 8px;white-space:nowrap}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.seg button:not(.on):hover{background:var(--hover)}
+.seg button+button{border-left:1px solid var(--ink)}
+.chk{display:flex;gap:8px;align-items:center;font-weight:500}
+.chk input{width:18px;height:18px;accent-color:var(--accent)}
+</style>
+<aside id="left">
+  <h3>Add a step</h3>
+  <div id="add"></div>
+  <section data-min="2"><h3>Parameters <button id="add-param">＋ Add</button></h3><div id="params"></div></section>
+  <h3>History</h3>
+  <ol id="history"></ol>
+  <section id="print"><h3>Print estimate</h3><div id="pe-main"></div>
+    <details id="pe-set"><summary>Printer settings</summary>
+      <div class="fld"><span>Printer</span><div class="seg" id="pe-printer"><button type="button" data-v="classic" title="e.g. Ender 3, Prusa MK3">Classic</button><button type="button" data-v="fast" title="e.g. Bambu Lab, Prusa MK4 or Core One">Fast</button></div></div>
+      <div class="fld"><span>Layer height</span><div class="seg" id="pe-layer"><button type="button" data-v="0.12">0.12 fine</button><button type="button" data-v="0.2">0.2</button><button type="button" data-v="0.28">0.28 draft</button></div></div>
+      <label class="fld" for="pe-infill"><span>Infill</span><span class="inp"><input id="pe-infill" type="number" min="0" max="100" step="5" inputmode="numeric"><em>%</em></span></label>
+    </details>
+    <p class="pe-note">A rough guide: your slicer gives the real time. Supports and printer settings can change it a lot.</p>
+  </section>
+  <section data-min="3"><h3>Bodies</h3><ul id="bodies"></ul></section>
+</aside>
+
+<style>
+#viewport{grid-area:view;position:relative;overflow:hidden;background:var(--sheet);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#view3d,#sketch{position:absolute;inset:0}
+#view3d canvas{display:block}
+.nogl{position:absolute;top:70px;left:50%;transform:translateX(-50%);width:min(420px,90%);text-align:center;color:var(--muted)}
+#sketch{display:none;width:100%;height:100%;cursor:crosshair;user-select:none}
+body.sketching #sketch{display:block}
+#sketch .g-min{stroke:light-dark(#9a9a9a,#666);stroke-width:1.5;stroke-linecap:round;fill:none}
+#sketch .g-maj{stroke:var(--faint);stroke-width:.8}
+#sketch .axis-u,#sketch .axis-v{stroke:var(--muted);stroke-width:.9;stroke-dasharray:18 4 2 4}
+#sketch .ent{fill:none;stroke-width:1.7;stroke-linecap:round}
+#sketch .ent.free{stroke:var(--ink);stroke-width:2.3;stroke-dasharray:.01 5}#sketch .ent.def{stroke:var(--ink)}
+#sketch .pt.free{fill:var(--bg);stroke:var(--ink);stroke-width:1.3}#sketch .pt.def{fill:var(--ink)}
+#sketch circle.ent{fill:none}
+#sketch .ent.cons{stroke:var(--muted);stroke-width:1;stroke-dasharray:9 3 1.5 3}
+#sketch .ent.hov{stroke-width:2.8}#sketch .ent.free.hov{stroke-width:3.2}#sketch .ent.sel{stroke:var(--hl)}#sketch .ent.def.sel{stroke-width:2.4}#sketch .pt.sel{fill:var(--hl);stroke:var(--hl)}#sketch .pt.hov{stroke-width:2}
+#sketch circle.ent.sel{fill:none}
+#sketch .pt.def{stroke:none}
+#sketch .origin{fill:var(--bg);stroke:var(--ink);stroke-width:1.4}#sketch .origin.sel{stroke:var(--hl)}#sketch .origin.hov{stroke-width:3}
+#sketch .glyph rect{fill:var(--bg);stroke:var(--ink);stroke-width:.8}#sketch .glyph text{font-size:10px;font-weight:700;text-anchor:middle;fill:var(--ink)}
+#sketch .glyph.sel rect{stroke:var(--hl);stroke-width:1}#sketch .glyph.sel text{fill:var(--hl)}#sketch .glyph.hov rect{stroke-width:1}
+#sketch .dim path{stroke:var(--dim);stroke-width:.8;fill:none}
+#sketch .dim rect{fill:var(--sheet);opacity:.92}#sketch .dim text{font-size:12.5px;font-weight:600;fill:var(--dim)}
+#sketch .dim.sel text{fill:var(--hl)}#sketch .dim.sel path{stroke:var(--hl)}#sketch .dim.hov text{text-decoration:underline}
+#sketch .draft{stroke:var(--ink);stroke-width:1.6;stroke-dasharray:.01 5;stroke-linecap:round;fill:none}
+#sketch .draft-t{font-size:12px;font-weight:600;fill:var(--ink)}
+.vbar{position:absolute;display:flex;gap:4px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:4px;box-shadow:none}
+#view-btns{right:12px;top:12px}
+#view-btns button{height:30px;border:0;background:none;border-radius:2px;padding:0 9px;cursor:pointer;color:var(--muted);font-weight:500}#view-btns button:hover{background:var(--hover);color:var(--ink)}
+body.sketching #view-btns{display:none}
+#sk-bar{left:12px;right:12px;top:12px;flex-wrap:wrap;display:none}
+body.sketching #sk-bar{display:flex}
+#sk-name{font-weight:600;padding:0 8px 0 6px;white-space:nowrap}
+.tb{height:32px;border:0;background:none;border-radius:2px;padding:0 10px;cursor:pointer;font-weight:500}
+.tb:hover:not(:disabled){background:var(--hover)}.tb.on,.tb.on:hover{background:var(--accent)!important;color:var(--accent-ink)}.tb:disabled{opacity:.35;cursor:default}
+.tb.key{font-weight:700}
+.sep{width:1px;height:22px;background:var(--ink);margin:0 3px}
+#sk-tools,#sk-cons{display:contents}
+.sides{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);padding:0 6px}.sides[hidden]{display:none}
+.sides input{width:58px;height:30px;border:1px solid var(--line);border-radius:2px;padding:0 6px;background:var(--bg);font-size:15px}
+#sk-done{margin-left:auto}
+#view-btns #v-section.on,#view-btns #v-section.on:hover{background:var(--ink);color:var(--bg)}
+#secbar{right:12px;top:60px;display:none;gap:8px;padding:5px 8px;flex-wrap:wrap;max-width:calc(100% - 24px)}body.section #secbar{display:flex}body.sketching #secbar{display:none!important}
+#secbar .seg button{height:28px;min-width:30px}#sec-pos{width:170px;accent-color:var(--ink)}#sec-val{min-width:64px;font-size:13px;text-align:right}
+#print{margin-top:6px}#pe-main .pe-time{font:800 24px/1.1 Archivo,Inter,sans-serif;font-stretch:112%}.pe-sub{font-size:13px;color:var(--muted);margin-top:2px}
+.pe-parts{list-style:none;margin:8px 0 0;padding:0;font-size:12.5px}.pe-parts li{display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-top:1px solid var(--faint)}
+#pe-set{margin-top:8px;font-size:13px}#pe-set summary{cursor:pointer;color:var(--muted)}#pe-set .fld{margin-top:8px}#pe-set .seg button{height:30px;font-size:12.5px}#pe-set .inp input{height:32px;font-size:15px}
+.pe-note{font-size:11.5px;color:var(--muted);margin:8px 0 0}
+#pickbar{left:12px;top:12px;max-width:calc(100% - 300px);display:none;gap:10px;padding:6px 6px 6px 12px}
+body.picking #pickbar{display:flex}
+@media (max-width:700px){#pickbar{max-width:calc(100% - 24px);top:56px}}
+#sketch .ref{fill:var(--bg);stroke:var(--ink);stroke-width:1}#sketch .ref.sel{stroke:var(--hl);fill:var(--hl)}#sketch .ref.hov{stroke:var(--ink)}
+#sketch .face-outline{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:2 3;fill:none;opacity:.8}
+#sk-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;max-width:min(640px,calc(100% - 24px));background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:7px 12px;font-size:13px;display:none;text-align:center}
+body.sketching #sk-hint{display:block}
+@media (hover:none){.btn.primary:hover,.addb.main:hover{background:var(--ink)}.addb:not(.main):hover,.tb:hover:not(:disabled):not(.on),.ib:hover,.seg button:not(.on):hover,.btn:not(.primary):hover{background:none}}
+.touch-only{display:none!important}body.touch .touch-only{display:inline-flex!important;align-items:center}body.touch #btn-undo,body.touch #btn-redo{display:inline-grid!important}
+@media (pointer:coarse){.tb{height:40px;padding:0 12px}.ib{width:36px;height:36px}#view-btns button{height:38px}.seg button{height:38px}}
+#popover{position:absolute;z-index:20;width:240px;background:var(--panel);border:1px solid var(--line);border-radius:2px;box-shadow:none;padding:12px}
+.pop-title{font-weight:600}.pop-sub{color:var(--muted);font-size:12px;margin-top:2px}
+#popover .seg{margin-top:8px}
+#popover form{display:flex;align-items:center;gap:6px;margin-top:10px}
+#popover input{-webkit-user-select:text;user-select:text;flex:1;height:38px;border:1px solid var(--ink);border-radius:2px;padding:0 9px;background:var(--bg);font-size:16px;width:100%}
+#popover .unit{color:var(--muted);font-size:13px}#popover .btn{height:38px}
+.pop-hint{font-size:12px;color:var(--muted);margin-top:8px}.pop-err{font-size:13px;color:var(--err);margin-top:4px;font-weight:500}
+#loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,86%);background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:16px;box-shadow:none;text-align:center;font-size:13px}
+.bar{height:8px;border-radius:2px;border:1px solid var(--ink);overflow:hidden;margin-top:10px}#load-bar{height:100%;width:2%;background:var(--accent);transition:width .2s}
+#busy{position:absolute;right:14px;bottom:12px;font-size:12px;color:var(--muted)}
+body.sketching #busy{display:none}
+#coach{position:absolute;left:12px;bottom:12px;width:min(360px,calc(100% - 24px));background:var(--panel);border:1px solid var(--ink);border-radius:2px;box-shadow:none;padding:12px 14px;z-index:10}
+body.sketching #coach{bottom:58px}
+#coach .ch{display:flex;align-items:center;gap:8px}#coach .ch b{flex:1}
+.dots{display:flex;gap:1px}.dots button{width:13px;height:18px;padding:0;border:0;background:none;cursor:pointer;display:grid;place-items:center}.dots button::before{content:'';width:7px;height:7px;border-radius:50%;border:1px dotted var(--ink)}.dots button.d::before{background:var(--ink);border-style:solid}.dots button.c::before{border-style:solid;width:9px;height:9px}.dots button:disabled{cursor:default;opacity:.5}
+#coach .grow{flex:1}#coach .review{font-size:12.5px;color:var(--muted);margin-top:4px}
+@media (pointer:coarse){.dots button{width:18px;height:28px}}
+#coach p{margin:8px 0 0;font-size:14px;line-height:1.5}#coach .intro{color:var(--muted)}
+#coach .num{display:inline-block;font-size:11px;font-weight:700;margin-right:4px}
+.cbtn{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:10px;flex-wrap:wrap}
+.lnk{border:0;background:none;color:var(--muted);cursor:pointer;text-decoration:underline;font-size:12px}
+#coach.min p,#coach.min .cbtn{display:none}
+#coach.pulse{animation:pulse .6s ease}
+@keyframes pulse{0%{transform:translateY(0)}35%{transform:translateY(-4px)}100%{transform:translateY(0)}}
+</style>
+<main id="viewport">
+  <div id="view3d"></div>
+  <svg id="sketch" aria-label="Sketch editor"></svg>
+  <div class="vbar shade" id="view-btns"><button class="touch-only" id="v-undo" title="Undo (or tap with two fingers)">↶ Undo</button><span class="sep touch-only"></span><button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="right">Right</button><span class="sep"></span><button id="v-section" aria-pressed="false" title="Cut the part open to look inside">Section</button></div>
+  <div class="vbar shade" id="secbar"><span class="muted">Cut across</span><div class="seg" id="sec-axis"><button type="button" data-v="x">X</button><button type="button" data-v="y">Y</button><button type="button" data-v="z">Z</button></div><input type="range" id="sec-pos" min="0" max="1000" value="500" aria-label="Position of the cut"><span id="sec-val"></span><button class="tb" id="sec-flip" title="Look from the other side">Flip</button></div>
+  <div class="vbar shade" id="sk-bar">
+    <span id="sk-name">Sketch</span><span class="sep"></span>
+    <span id="sk-tools"></span><span class="sep"></span>
+    <button class="tb key" id="sk-dim" title="Give a line, circle or distance an exact size (D)">Dimension</button>
+    <span id="sk-cons"></span><span class="sep"></span>
+    <button class="tb" id="sk-cst" data-min="3" title="Construction geometry helps you position things but doesn’t become part of the shape">Construction</button>
+    <button class="tb" id="sk-del" title="Delete selection (Delete)">Delete</button>
+    <button class="tb" id="sk-fit" title="Zoom to fit">Fit</button>
+    <span class="sep touch-only"></span><button class="tb touch-only" id="sk-undo" title="Undo (or tap with two fingers)">↶ Undo</button><button class="tb touch-only" id="sk-redo" title="Redo">↷</button>
+    <button class="btn primary" id="sk-done">Done</button>
+  </div>
+  <div class="vbar shade" id="pickbar"><span id="pick-txt"></span><button class="btn primary" id="pick-done">Done</button></div>
+  <div id="sk-hint" class="shade"></div>
+  <div id="popover" class="shade" hidden></div>
+  <div id="loading" class="shade"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
+  <div id="busy" hidden>Rebuilding…</div>
+  <div id="coach" class="shade" hidden></div>
+</main>
+
+<style>
+footer{grid-area:status;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--ink);background:var(--panel);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status-main{overflow:hidden;text-overflow:ellipsis}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:0}.dot.ok{background:var(--ink)}.dot.free{border:1px dotted var(--ink)}.dot.err{background:var(--err)}
+@media (max-width:900px){footer{white-space:normal;padding:8px 14px}}
+</style>
+<footer><span id="status-main">Starting…</span></footer>
+
+<aside id="right"><div id="props"></div><section id="cons-panel"><h3>Constraints in this sketch <span id="cons-count" class="muted"></span></h3><ul id="cons-list"></ul></section></aside>
+</div>
+
+<style>
+#modal{position:fixed;inset:0;background:var(--stip),color-mix(in srgb,var(--bg) 55%,transparent);display:grid;place-items:center;z-index:50;padding:16px}
+#modal[hidden]{display:none}
+#modal .card{position:relative;border:1px solid var(--ink);background:var(--panel);border-radius:2px;padding:22px;max-width:560px;width:100%;box-shadow:none}
+#modal h2{margin:0 0 6px;font:800 26px/1.1 Archivo,Inter,sans-serif;font-stretch:112%}
+#modal p{margin:8px 0;font-size:15px}
+.mbtn{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.mbtn:empty{display:none}
+.levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.lv{text-align:left;border:1px solid var(--line);border-radius:2px;background:var(--bg);padding:12px;cursor:pointer;display:grid;gap:4px}
+.lv{border-color:var(--ink)!important}.lv:hover{background:var(--hover)}.lv:first-child{background:var(--stip-light)}.lv span{color:var(--muted);font-size:13px}
+@media (max-width:600px){.levels{grid-template-columns:1fr}}
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:100px;display:grid;gap:6px;z-index:60;pointer-events:none;width:min(520px,calc(100% - 24px))}
+.toast{padding:10px 14px;border-radius:2px;background:var(--ink);color:var(--bg);font-weight:500;box-shadow:none;transition:opacity .3s,transform .3s}
+.toast{position:relative}.toast.warn{background:var(--bg);color:var(--ink);border:1px dashed var(--ink)}.toast.warn::before{content:'⚠ '}.toast.ok{background:var(--ink);color:var(--bg)}
+.toast.out{opacity:0;transform:translateY(-6px)}
+</style>
+<div id="modal" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

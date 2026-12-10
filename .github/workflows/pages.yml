@@ -23,9 +23,11 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: node build.mjs
+      # publish exactly the app files, at the root of the site (the same files GitHub serves from the branch)
+      - run: mkdir _site && cp index.html app.js worker.js kernel.wasm .nojekyll _site/ && mkdir _site/web && cp web/index.html _site/web/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

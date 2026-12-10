@@ -4,16 +4,18 @@ Plato is a browser-only CAD tool. Students sketch, constrain, extrude, shell and
 
 ## Run or host it
 
-The `web/` folder is the complete app: `index.html`, `app.js`, `worker.js` and `kernel.wasm`. Put it on any static host, such as GitHub Pages, Netlify or a school web server. To try it locally:
+The app lives at the root of this repository: `index.html`, `app.js`, `worker.js` and `kernel.wasm`. Put those four files on any static host, such as GitHub Pages, Netlify or a school web server. To try it locally:
 
-    cd web && python3 -m http.server 8000   # then open http://localhost:8000
+    python3 -m http.server 8000   # in the repository folder, then open http://localhost:8000
+
+(`web/` only holds a redirect for old links.)
 
 It has to be served over http(s). Opening `index.html` straight from disk does not work, because the browser blocks the worker and the WASM file there.
 
 ## Develop
 
     npm install
-    node build.mjs        # bundles src/ into web/app.js and web/worker.js, copies the Manifold WASM to web/kernel.wasm
+    node build.mjs        # bundles src/ into app.js and worker.js at the root, copies the Manifold WASM to kernel.wasm
 
 | File | What it does |
 |---|---|
