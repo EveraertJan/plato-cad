@@ -184,7 +184,7 @@ function sweepWedge(topo, e, d) {
     const a = i * 3, b = ((i + 1) % n) * 3;
     for (let k = 0; k < 3; k++) { const k2 = (k + 1) % 3; tri.push(a + k, b + k, b + k2, a + k, b + k2, a + k2); }
   }
-  if (!closed) tri.push(0, 2, 1, (n - 1) * 3, (n - 1) * 3 + 1, (n - 1) * 3 + 2);
+  if (!closed) tri.push(0, 1, 2, (n - 1) * 3, (n - 1) * 3 + 2, (n - 1) * 3 + 1); // caps wind opposite to the side walls they close
   const vp = Float32Array.from(ring.flat()); let tv = Uint32Array.from(tri);
   // orient outward (positive volume)
   let vol = 0; for (let t = 0; t < tv.length; t += 3) { const A = ring[tv[t]], B = ring[tv[t + 1]], C = ring[tv[t + 2]]; vol += dot(A, cross(B, C)); }
@@ -330,7 +330,7 @@ export function build(doc) {
         } else {
           const near = (a, b) => Math.abs(a - b) < 1e-4;
           idx = topo.edges.map((e, k) => k).filter((k) => {
-            const e = topo.edges[k];
+            const e = topo.edges[k]; if (e.tangent) return false;
             if (f.edges === 'vertical') return e.type === 'LINE' && Math.abs(e.dir[2]) > 0.9999;
             if (f.edges === 'top') return e.pts.every((p) => near(p[2], bb[1][2]));
             if (f.edges === 'bottom') return e.pts.every((p) => near(p[2], bb[0][2]));

@@ -25,16 +25,44 @@ export function analyze(mesh) {
   // face groups by flood fill across smooth edges
   const parent = new Int32Array(nt).map((_, i) => i);
   const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
-  const sharp = []; // [u, v, t1, t2]
+  const all = []; // [u, v, t1, t2, sharp]
   for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) {
     const u = V(t, k), v = V(t, (k + 1) % 3); if (u > v) continue;
     const t2 = he.get(v + ',' + u); if (t2 === undefined) continue;
-    if (dot(tn[t], tn[t2]) >= SHARP_COS) { const a = find(t), b = find(t2); if (a !== b) parent[a] = b; }
-    else sharp.push([u, v, t, t2]);
+    const isSharp = dot(tn[t], tn[t2]) < SHARP_COS;
+    if (!isSharp) { const a = find(t), b = find(t2); if (a !== b) parent[a] = b; }
+    all.push([u, v, t, t2, isSharp]);
   }
   const gid = new Map(); const triGroup = new Int32Array(nt);
   for (let t = 0; t < nt; t++) { const r = find(t); if (!gid.has(r)) gid.set(r, gid.size); triGroup[t] = gid.get(r); }
-  const ng = gid.size;
+  let ng = gid.size;
+  // A smooth group can mix real flat faces with the facets of curves (e.g. the flat sides of a box with rounded
+  // corners blend tangentially into the arcs). Split out coplanar regions that are wide enough to be real faces:
+  // facets of curves are thin strips (about 0.6 mm), real faces are not.
+  {
+    const groupPlanar = new Array(ng).fill(true); const n0 = new Array(ng).fill(null);
+    for (let t = 0; t < nt; t++) { const g = triGroup[t]; if (!n0[g]) n0[g] = tn[t]; else if (dot(n0[g], tn[t]) < 0.99999) groupPlanar[g] = false; }
+    const nbr = Array.from({ length: nt }, () => []);
+    for (const [, , a, b] of all) { nbr[a].push(b); nbr[b].push(a); }
+    const sub2 = new Int32Array(nt).fill(-1); let ns = 0; const regions = [];
+    for (let t = 0; t < nt; t++) {
+      if (groupPlanar[triGroup[t]] || sub2[t] >= 0) continue;
+      const reg = [t]; sub2[t] = ns; const st = [t];
+      while (st.length) { const x = st.pop(); for (const y of nbr[x]) if (sub2[y] < 0 && triGroup[y] === triGroup[t] && dot(tn[x], tn[y]) >= 0.99999) { sub2[y] = ns; reg.push(y); st.push(y); } }
+      regions.push(reg); ns++;
+    }
+    for (const reg of regions) {
+      if (reg.length < 2) continue;
+      // width = the smallest extent measured across any of the region's edge directions
+      const n = tn[reg[0]]; const pts = []; const dirs = [];
+      for (const t of reg) for (let k = 0; k < 3; k++) { pts.push(pos(V(t, k))); const e = sub(pos(V(t, (k + 1) % 3)), pos(V(t, k))); if (len(e) > 1e-6) dirs.push(norm(e)); }
+      let width = Infinity;
+      for (const d of dirs.slice(0, 60)) { const q = cross(n, d); let lo = Infinity, hi = -Infinity; for (const p of pts) { const v = dot(p, q); lo = Math.min(lo, v); hi = Math.max(hi, v); } width = Math.min(width, hi - lo); }
+      if (width >= 1.0) { for (const t of reg) triGroup[t] = ng; ng++; }
+    }
+  }
+  // edges: wherever two faces meet (sharp edges are drawn; tangent ones only bound faces)
+  const sharp = all.filter((e) => e[4] || triGroup[e[2]] !== triGroup[e[3]]);
   const faces = Array.from({ length: ng }, () => ({ tris: [], area: 0, c: [0, 0, 0], n0: null, planar: true }));
   for (let t = 0; t < nt; t++) {
     const f = faces[triGroup[t]]; f.tris.push(t); const a = pos(V(t, 0)), b = pos(V(t, 1)), c = pos(V(t, 2));
@@ -48,9 +76,9 @@ export function analyze(mesh) {
   const faceInfo = faces.map((f) => ({ normal: f.planar ? f.n0 : null, center: f.c }));
   // edges: chain sharp mesh edges per face pair
   const byPair = new Map();
-  for (const [u, v, t1, t2] of sharp) {
+  for (const [u, v, t1, t2, sh] of sharp) {
     const g1 = triGroup[t1], g2 = triGroup[t2]; const key = g1 < g2 ? g1 + '|' + g2 : g2 + '|' + g1;
-    (byPair.get(key) || byPair.set(key, []).get(key)).push([u, v, t1, t2]);
+    (byPair.get(key) || byPair.set(key, []).get(key)).push([u, v, t1, t2, sh]);
   }
   const edges = [];
   for (const [key, segs] of byPair) {
@@ -68,7 +96,7 @@ export function analyze(mesh) {
       const used = new Set(); const order = [start]; let cur = start;
       for (;;) { const nxt = comp.find((j) => !used.has(j) && (segs[j][0] === cur || segs[j][1] === cur)); if (nxt === undefined) break; used.add(nxt); cur = segs[nxt][0] === cur ? segs[nxt][1] : segs[nxt][0]; order.push(cur); }
       const pts = order.map(pos);
-      const ed = makeEdge(pts, closed, g1, g2, comp.map((j) => segs[j])); ed.ids = order; edges.push(ed);
+      const ed = makeEdge(pts, closed, g1, g2, comp.map((j) => segs[j])); ed.ids = order; ed.tangent = comp.every((j) => !segs[j][4]); edges.push(ed);
     }
   }
   return { pos, V, nt, tn, triGroup, faces, faceInfo, edges };
@@ -102,6 +130,7 @@ function makeEdge(pts, closed, g1, g2, segs) {
 export function edgeLines(topo) {
   const out = []; const groups = [];
   topo.edges.forEach((e, i) => {
+    if (e.tangent) return;
     const start = out.length / 3;
     for (let k = 1; k < e.pts.length; k++) out.push(...e.pts[k - 1], ...e.pts[k]);
     groups.push(start, out.length / 3 - start, i);
@@ -126,5 +155,5 @@ export function displayMesh(topo) {
 }
 
 export function edgePublicInfo(e) {
-  return { type: e.type, a: e.a, b: e.b, mid: e.mid, dir: e.dir, faces: e.faces };
+  return { type: e.type, a: e.a, b: e.b, mid: e.mid, dir: e.dir, faces: e.faces, tangent: !!e.tangent };
 }
