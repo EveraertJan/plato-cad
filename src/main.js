@@ -102,6 +102,7 @@ worker.onmessage = (ev) => {
   else if (m.type === 'ready') { engineReady = true; $('#loading').hidden = true; rebuild(true); }
   else if (m.type === 'built') { if (m.id < lastApplied) return; lastApplied = m.id; applyBuild(m); }
   else if (m.type === 'exported') { pending.get(m.id)?.resolve(m.buf); pending.delete(m.id); }
+  else if (m.type === 'sectioned') { if (m.id === secReq && app.section && app.mode === '3d') { const hid = new Set(app.doc.hiddenBodies || []); viewer.setCaps(m.caps.filter((c) => !hid.has(c.name))); } }
   else if (m.type === 'fatal') { if (pending.has(m.id)) { pending.get(m.id).reject(new Error(m.error)); pending.delete(m.id); } else { $('#load-txt').textContent = 'The geometry engine failed to load: ' + m.error; } }
 };
 worker.onerror = (e) => { $('#load-txt').textContent = 'The geometry engine failed to start. ' + (e.message || ''); };
@@ -130,7 +131,8 @@ function applyBuild(m) {
   if (app.pick?.kind === 'edge') viewer.setPicked(currentPicks());
   if (app.enterAfterBuild) { const id = app.enterAfterBuild; app.enterAfterBuild = null; if (app.results[id]?.state === 'ok') enterSketch(id); }
   if (app.mode === 'sketch' && editor.feature) { editor.outline = app.results[editor.feature.id]?.outline || null; editor.camera(); editor.render(); }
-  renderHistory(); renderProps(); renderBodies(); statusBar(); checkLesson(); showSelectedSketch();
+  renderHistory(); renderProps(); renderBodies(); statusBar(); checkLesson(); showSelectedSketch(); renderPrint();
+  if (app.section && app.mode === '3d') applySection();
 }
 const NAMED = { XY: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] }, XZ: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], n: [0, -1, 0] }, YZ: { o: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], n: [1, 0, 0] } };
 function frameFor(f) {
@@ -238,14 +240,14 @@ function nextName(type) { let n = 1; while (app.doc.features.some((f) => f.name 
 function enterSketch(id) {
   const f = app.doc.features.find((x) => x.id === id); if (!f) return;
   if (app.pick) { app.pick = null; viewer.setPickMode(null); viewer.setPicked([]); document.body.classList.remove('picking'); }
-  app.mode = 'sketch'; app.selectedId = id; document.body.classList.add('sketching');
+  app.mode = 'sketch'; app.selectedId = id; document.body.classList.add('sketching'); viewer.setSection(null); viewer.setCaps([]);
   $('#sk-name').textContent = sketchTitle(f); editor.outline = app.results[f.id]?.outline || null;
   editor.open(f); renderConsList(); viewer.setOverlayLines([]); rebuild(true); updateSketchToolbar(); renderHistory(); renderProps(); checkLesson();
 }
 function sketchTitle(f) { return f.name + ' · ' + (f.plane === 'face' ? 'on a face' : PLANE_BASIS[f.plane || 'XY'].label + ' plane'); }
 function exitSketch() {
   if (app.mode !== 'sketch') return;
-  app.mode = '3d'; document.body.classList.remove('sketching'); editor.close(); viewer.exitSketchCamera();
+  app.mode = '3d'; document.body.classList.remove('sketching'); editor.close(); viewer.exitSketchCamera(); if (app.section) applySection();
   rebuild(true); renderHistory(); renderProps(); statusBar(); checkLesson();
 }
 function sketchStatus(st) {
@@ -454,13 +456,82 @@ $('#props').addEventListener('click', (e) => {
   if (f.type === 'sketch') { showSelectedSketch(); if (app.mode === 'sketch') { $('#sk-name').textContent = sketchTitle(f); editor.camera(); } }
 });
 
+// ---------------------------------------------------------------- section view
+let secReq = 0, secTimer = 0;
+const visibleBounds = () => { const vis = app.meshes.filter((m) => !m.hidden); if (!vis.length) return null; return vis.reduce((a, m) => [[0, 1, 2].map((k) => Math.min(a[0][k], m.bounds[0][k])), [0, 1, 2].map((k) => Math.max(a[1][k], m.bounds[1][k]))], [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]); };
+function applySection() {
+  const S = app.section; const b = visibleBounds();
+  if (!S || !b || app.mode !== '3d') { viewer.setSection(null); viewer.setCaps([]); return; }
+  const k = { x: 0, y: 1, z: 2 }[S.axis]; const lo = b[0][k], hi = b[1][k];
+  const pos = lo + (hi - lo) * Math.min(0.999, Math.max(0.001, S.t));
+  $('#sec-val').textContent = `${fmt(pos)} mm`;
+  viewer.setSection({ axis: S.axis, pos, flip: S.flip });
+  clearTimeout(secTimer);
+  secTimer = setTimeout(() => { if (engineReady) worker.postMessage({ type: 'section', id: ++secReq, axis: S.axis, pos }); }, 30);
+}
+function setSectionUI() {
+  document.body.classList.toggle('section', !!app.section); $('#v-section').classList.toggle('on', !!app.section); $('#v-section').setAttribute('aria-pressed', !!app.section);
+  if (app.section) { document.querySelectorAll('#sec-axis button').forEach((b) => b.classList.toggle('on', b.dataset.v === app.section.axis)); $('#sec-pos').value = Math.round(app.section.t * 1000); }
+}
+$('#v-section').onclick = () => {
+  app.section = app.section ? null : { axis: 'y', t: 0.5, flip: false };
+  if (app.section && !app.meshes.length) { toast('Make a part first, then cut it open to look inside.', 'info'); app.section = null; }
+  if (app.section) { // start through the middle of the biggest visible part
+    const vis = app.meshes.filter((m) => !m.hidden); const big = vis.reduce((a, m) => (m.volume > a.volume ? m : a), vis[0]); const b = visibleBounds();
+    if (big && b) { const c = (big.bounds[0][1] + big.bounds[1][1]) / 2; app.section.t = (c - b[0][1]) / ((b[1][1] - b[0][1]) || 1); }
+  }
+  setSectionUI(); applySection();
+};
+$('#sec-axis').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]'); if (!b || !app.section) return; app.section.axis = b.dataset.v;
+  const vis = app.meshes.filter((m) => !m.hidden); const big = vis.reduce((a, m) => (m.volume > a.volume ? m : a), vis[0]); const bb = visibleBounds(); const k = { x: 0, y: 1, z: 2 }[app.section.axis];
+  if (big && bb) app.section.t = ((big.bounds[0][k] + big.bounds[1][k]) / 2 - bb[0][k]) / ((bb[1][k] - bb[0][k]) || 1);
+  setSectionUI(); applySection();
+});
+$('#sec-pos').addEventListener('input', (e) => { if (!app.section) return; app.section.t = +e.target.value / 1000; applySection(); });
+$('#sec-flip').onclick = () => { if (!app.section) return; app.section.flip = !app.section.flip; applySection(); };
+
+// ---------------------------------------------------------------- print estimate
+// A rough FDM model: outer shell (walls + top/bottom) printed slowly, sparse infill faster, plus time per layer and warm-up.
+const PRINTERS = {
+  classic: { label: 'Classic', hint: 'e.g. Ender 3, Prusa MK3', shell: 3.5, infill: 7, perLayer: 3, warmup: 150 },
+  fast: { label: 'Fast', hint: 'e.g. Bambu Lab, Prusa MK4/Core One', shell: 6.5, infill: 15, perLayer: 1.5, warmup: 90 },
+};
+app.print = Object.assign({ printer: 'classic', layer: 0.2, infill: 15, price: 25 }, store.get('plato.print', {}));
+function estimate(m, P) {
+  const pr = PRINTERS[P.printer] || PRINTERS.classic; const scale = P.layer / 0.2; // thinner layers move the same speed, so less plastic per second
+  const shellT = 0.85; const V = Math.max(0, m.volume), A = Math.max(0, m.area || 0); const H = m.bounds[1][2] - m.bounds[0][2];
+  const shell = Math.min(V, A * shellT); const infill = Math.max(0, V - shell) * (P.infill / 100);
+  const used = (shell + infill) * 1.03; const layers = Math.ceil(H / P.layer);
+  const seconds = shell / (pr.shell * scale) + infill / (pr.infill * scale) + layers * pr.perLayer;
+  return { seconds, grams: used * 1.24e-3, metres: used / (Math.PI * 0.875 * 0.875) / 1000, layers };
+}
+const grams = (g) => (g >= 10 ? Math.round(g) : Math.round(g * 10) / 10);
+const dur = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+function renderPrint() {
+  const box = $('#pe-main'); const P = app.print; const pr = PRINTERS[P.printer] || PRINTERS.classic;
+  document.querySelectorAll('#pe-printer button').forEach((b) => b.classList.toggle('on', b.dataset.v === P.printer));
+  document.querySelectorAll('#pe-layer button').forEach((b) => b.classList.toggle('on', +b.dataset.v === P.layer));
+  if (document.activeElement !== $('#pe-infill')) $('#pe-infill').value = P.infill;
+  if (!app.meshes.length) { box.innerHTML = '<p class="empty">Make a part to see how long it takes to print.</p>'; return; }
+  const parts = app.meshes.map((m) => ({ m, e: estimate(m, P) }));
+  const total = { seconds: parts.reduce((a, p) => a + p.e.seconds, 0) + pr.warmup, grams: parts.reduce((a, p) => a + p.e.grams, 0), metres: parts.reduce((a, p) => a + p.e.metres, 0) };
+  const cost = (total.grams / 1000) * P.price;
+  box.innerHTML = `<div class="pe-time">≈ ${dur(total.seconds)}</div><div class="pe-sub">${grams(total.grams)} g PLA · ${(Math.round(total.metres * 10) / 10)} m filament · ≈ €${cost.toFixed(2)}</div>`
+    + (parts.length > 1 ? `<ul class="pe-parts">${parts.map((p) => `<li><span>${esc(p.m.label || p.m.name)}</span><span>${dur(p.e.seconds)} · ${grams(p.e.grams)} g</span></li>`).join('')}</ul>` : '');
+}
+function savePrint() { store.set('plato.print', app.print); renderPrint(); }
+$('#pe-printer').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { app.print.printer = b.dataset.v; savePrint(); } });
+$('#pe-layer').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { app.print.layer = +b.dataset.v; savePrint(); } });
+$('#pe-infill').addEventListener('input', (e) => { const v = +e.target.value; if (v >= 0 && v <= 100) { app.print.infill = v; savePrint(); } });
+
 function renderBodies() {
   const box = $('#bodies'); const hidden = new Set(app.doc.hiddenBodies || []);
   box.innerHTML = app.meshes.length ? app.meshes.map((m) => { const s = m.bounds; return `<li><label title="${esc(m.name)}"><input type="checkbox" data-body="${esc(m.name)}" ${hidden.has(m.name) ? '' : 'checked'}> ${esc(m.label || m.name)}</label><span class="muted">${fmt(s[1][0] - s[0][0])} × ${fmt(s[1][1] - s[0][1])} × ${fmt(s[1][2] - s[0][2])}</span></li>`; }).join('') : '<li class="empty">No bodies yet.</li>';
 }
 $('#bodies').addEventListener('change', (e) => {
   const n = e.target.dataset.body; if (!n) return; const h = new Set(app.doc.hiddenBodies || []); e.target.checked ? h.delete(n) : h.add(n); app.doc.hiddenBodies = [...h];
-  app.meshes.forEach((m) => { m.hidden = h.has(m.name); }); viewer.models.children.forEach((g) => { g.visible = !h.has(g.userData.name); }); viewer.render(); store.set('plato.doc', app.doc); renderHistory(); statusBar();
+  app.meshes.forEach((m) => { m.hidden = h.has(m.name); }); viewer.models.children.forEach((g) => { g.visible = !h.has(g.userData.name); }); viewer.render(); store.set('plato.doc', app.doc); renderHistory(); statusBar(); if (app.section) applySection();
 });
 
 function statusBar() {
@@ -637,5 +708,5 @@ document.addEventListener('pointerdown', (e) => { const t = e.pointerType === 't
 const firstRun = !app.level;
 setLevel(app.level || 1); lessonsMenu();
 $('#btn-lessons').addEventListener('click', lessonsMenu, true);
-changed({ rebuildNow: true }); renderProps(); renderCoach(); statusBar();
+changed({ rebuildNow: true }); renderProps(); renderCoach(); statusBar(); renderPrint();
 if (firstRun) welcome();
