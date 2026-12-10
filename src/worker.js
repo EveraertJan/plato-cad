@@ -380,6 +380,26 @@ export function section(axis, pos) {
   return out;
 }
 
+// Outline of one flat face as closed 2D loops (mm), seen from outside the part
+export function faceOutline(bodyName, g) {
+  const b = lastBodies.find((x) => x.name === bodyName); if (!b) throw new Error('That part is gone.');
+  const topo = topoOf(b.shape); const fi = topo.faceInfo[g]; if (!fi?.normal) throw new Error('Pick a flat face.');
+  const fr = frameFromFace(fi.center, fi.normal); const to2 = (p) => { const d = sub(p, fr.o); return [dot(d, fr.x), dot(d, fr.y)]; };
+  const pieces = topo.edges.filter((e) => e.faces[0] === g || e.faces[1] === g).map((e) => e.pts.map(to2));
+  const near = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 1e-4;
+  const loops = [];
+  while (pieces.length) {
+    let L = pieces.shift();
+    for (let guard = 0; guard < 10000 && !(L.length > 2 && near(L[0], L[L.length - 1])); guard++) {
+      const end = L[L.length - 1]; const i = pieces.findIndex((p) => near(p[0], end) || near(p[p.length - 1], end)); if (i < 0) break;
+      const p = pieces.splice(i, 1)[0]; L = L.concat((near(p[0], end) ? p : p.slice().reverse()).slice(1));
+    }
+    if (near(L[0], L[L.length - 1])) L = L.slice(0, -1);
+    if (L.length >= 2) loops.push(L);
+  }
+  return loops;
+}
+
 export function exportSTL(which = 'all') {
   const bodies = which === 'all' ? lastBodies : lastBodies.filter((b) => b.name === which);
   if (!bodies.length) throw new Error('Nothing to export yet.');
@@ -408,6 +428,8 @@ if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof self.
       const t0 = performance.now(); const out = build(msg.doc);
       const transfer = out.meshes.flatMap((m) => [m.vertices.buffer, m.normals.buffer, m.triangles.buffer, m.lines.buffer, m.faceGroups.buffer, m.edgeGroups.buffer]);
       postMessage({ type: 'built', id: msg.id, ...out, ms: performance.now() - t0 }, transfer);
+    } else if (msg.type === 'faceOutline') {
+      postMessage({ type: 'outline', id: msg.id, loops: faceOutline(msg.body, msg.face) });
     } else if (msg.type === 'section') {
       const caps = section(msg.axis, msg.pos);
       postMessage({ type: 'sectioned', id: msg.id, caps }, caps.flatMap((c) => [c.vertices.buffer, c.triangles.buffer, c.lines.buffer]));

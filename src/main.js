@@ -101,6 +101,7 @@ worker.onmessage = (ev) => {
   if (m.type === 'progress') { const pct = Math.round((m.loaded / m.total) * 100); $('#load-bar').style.width = pct + '%'; $('#load-txt').textContent = `Loading the geometry engine… ${(m.loaded / 1e6).toFixed(1)} of ${(m.total / 1e6).toFixed(1)} MB`; }
   else if (m.type === 'ready') { engineReady = true; $('#loading').hidden = true; rebuild(true); }
   else if (m.type === 'built') { if (m.id < lastApplied) return; lastApplied = m.id; applyBuild(m); }
+  else if (m.type === 'outline') { pending.get(m.id)?.resolve(m.loops); pending.delete(m.id); }
   else if (m.type === 'exported') { pending.get(m.id)?.resolve(m.buf); pending.delete(m.id); }
   else if (m.type === 'sectioned') { if (m.id === secReq && app.section && app.mode === '3d') { const hid = new Set(app.doc.hiddenBodies || []); viewer.setCaps(m.caps.filter((c) => !hid.has(c.name))); } }
   else if (m.type === 'fatal') { if (pending.has(m.id)) { pending.get(m.id).reject(new Error(m.error)); pending.delete(m.id); } else { $('#load-txt').textContent = 'The geometry engine failed to load: ' + m.error; } }
@@ -115,7 +116,7 @@ function rebuild(now = false) {
     if (!engineReady) return;
     const doc = JSON.parse(JSON.stringify(app.doc));
     if (app.mode === 'sketch') doc.rollback = doc.features.findIndex((f) => f.id === editor.feature.id) + 1;
-    if (app.pick) doc.rollback = doc.features.findIndex((f) => f.id === app.pick.fid);
+    if (app.pick?.fid) doc.rollback = doc.features.findIndex((f) => f.id === app.pick.fid);
     $('#busy').hidden = false;
     worker.postMessage({ type: 'build', id: ++buildId, doc });
   }, now ? 0 : 180);
@@ -183,7 +184,31 @@ function startPick(kind, fid) {
 function stopPick() {
   if (!app.pick) return; app.pick = null; viewer.setPickMode(null); viewer.setPicked([]); document.body.classList.remove('picking'); rebuild(true); renderProps(); renderHistory();
 }
+// Export → Face as SVG: pick a flat face, get its outline 1:1 in millimetres (for laser cutting, plotting, drawings)
+function startSvgPick() {
+  closeMenus();
+  if (!engineReady || !app.meshes.length) { toast('Make a part first.', 'info'); return; }
+  if (app.mode === 'sketch') exitSketch();
+  app.pick = { kind: 'face', svg: true }; viewer.setPickMode('face'); viewer.setPicked([]); document.body.classList.add('picking');
+  $('#pick-txt').innerHTML = '<b>Click a flat face</b> to export its outline as an SVG, 1:1 in millimetres.'; $('#pick-done').textContent = 'Cancel';
+}
+let svgSeq = 0;
+async function exportFaceSVG(h) {
+  const id = 3e6 + ++svgSeq;
+  try {
+    const loops = await new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'faceOutline', id, body: h.body, face: h.index }); });
+    if (!loops.length) throw new Error('That face has no outline.');
+    const xs = loops.flat().map((p) => p[0]), ys = loops.flat().map((p) => -p[1]);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, hgt = Math.max(...ys) - y0;
+    const r = (v) => Math.round(v * 1000) / 1000;
+    const d = loops.map((L) => 'M' + L.map((p) => `${r(p[0] - x0)} ${r(-p[1] - y0)}`).join(' L') + ' Z').join(' ');
+    const m = app.meshes.find((x) => x.name === h.body);
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${r(w)}mm" height="${r(hgt)}mm" viewBox="0 0 ${r(w)} ${r(hgt)}">\n  <title>${esc(app.doc.name || 'part')}: face of ${esc(m?.label || h.body)} (${r(w)} × ${r(hgt)} mm)</title>\n  <path d="${d}" fill="none" stroke="#000" stroke-width="0.1" fill-rule="evenodd"/>\n</svg>\n`;
+    await saveFile(`${safeName()}-face.svg`, new Blob([svg], { type: 'image/svg+xml' }));
+  } catch (e) { toast('Couldn’t export that face: ' + e.message, 'warn'); }
+}
 function onPick(h) {
+  if (app.pick?.svg) { stopPick(); exportFaceSVG(h); return; }
   if (!app.pick) return; const f = app.doc.features.find((x) => x.id === app.pick.fid); if (!f) return stopPick();
   const m = app.meshes.find((x) => x.name === h.body); if (!m) return;
   if (app.pick.kind === 'edge') {
@@ -598,6 +623,7 @@ async function exportParts() {
 }
 $('#exp-stl').onclick = () => exportCAD('stl');
 $('#exp-parts').onclick = () => exportParts();
+$('#exp-svg').onclick = () => startSvgPick();
 $('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };
 $('#open-file').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
