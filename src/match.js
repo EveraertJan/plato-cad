@@ -18,29 +18,30 @@ export function makeEdgeRef(info, bounds) { return { type: info.type, mid: info.
 export function makeFaceRef(info, bounds) { return { normal: info.normal, center: info.center, rel: relPos(info.center, bounds) }; }
 
 // infos: [{type, mid, dir}] ; returns array of indices (or -1)
+// Score = how far it moved (relative to the part's size) + how much it turned. Small turns are allowed, so
+// a tapered or re-angled face or edge is still found; the best-scoring candidate wins.
 export function matchEdges(refs, infos, bounds) {
   const diag = len(sub(bounds[1], bounds[0])) || 1; const used = new Set();
   return refs.map((ref) => {
-    const exp = expected(ref, bounds); let best = -1, bd = Infinity;
+    const exp = expected(ref, bounds); let best = -1, bs = Infinity;
     infos.forEach((e, i) => {
       if (used.has(i) || e.type !== ref.type) return;
-      if (ref.dir && e.dir && Math.abs(dot(ref.dir, e.dir)) < 0.995) return;
-      const d = Math.min(len(sub(e.mid, exp)), len(sub(e.mid, ref.mid)) * 1.5);
-      if (d < bd) { bd = d; best = i; }
+      const c = ref.dir && e.dir ? Math.abs(dot(ref.dir, e.dir)) : 1; if (c < 0.85) return;
+      const score = Math.min(len(sub(e.mid, exp)), len(sub(e.mid, ref.mid)) * 1.5) / diag + (1 - c) * 1.5;
+      if (score < bs) { bs = score; best = i; }
     });
-    if (best >= 0 && bd <= Math.max(1.5, diag * 0.2)) { used.add(best); return best; }
+    if (best >= 0 && bs <= Math.max(1.5 / diag, 0.2)) { used.add(best); return best; }
     return -1;
   });
 }
 export function matchFace(ref, infos, bounds) {
-  const diag = len(sub(bounds[1], bounds[0])) || 1; const exp = expected(ref, bounds); let best = -1, bd = Infinity;
+  const diag = len(sub(bounds[1], bounds[0])) || 1; const exp = expected(ref, bounds); let best = -1, bs = Infinity;
   infos.forEach((f, i) => {
-    if (!f.normal || dot(f.normal, ref.normal) < 0.999) return;
-    // distance along the normal matters most; in-plane distance a bit
-    const d = Math.min(len(sub(f.center, exp)), len(sub(f.center, ref.center)) * 1.5);
-    if (d < bd) { bd = d; best = i; }
+    if (!f.normal) return; const c = dot(f.normal, ref.normal); if (c < 0.5) return; // turned by less than 60°
+    const score = Math.min(len(sub(f.center, exp)), len(sub(f.center, ref.center)) * 1.5) / diag + (1 - c) * 1.5;
+    if (score < bs) { bs = score; best = i; }
   });
-  return best >= 0 && bd <= Math.max(2, diag * 0.35) ? best : -1;
+  return best >= 0 && bs <= Math.max(2 / diag, 0.45) ? best : -1;
 }
 
 // Sketch frame on a plane through `point` with normal n: x follows world X (or the horizontal when the face is vertical).

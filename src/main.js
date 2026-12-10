@@ -122,7 +122,13 @@ function rebuild(now = false) {
 }
 function applyBuild(m) {
   if (m.id === buildId) $('#busy').hidden = true;
+  const prev = app.results; const firstBuild = !app.builtOnce; app.builtOnce = true;
   app.results = Object.fromEntries(m.results.map((r) => [r.id, r]));
+  // tell the student when a change breaks a step, instead of the step silently dropping out of the model
+  if (!firstBuild && !m.results.some((r) => r.state === 'rolled')) {
+    const broke = app.doc.features.find((f) => app.results[f.id]?.state === 'error' && prev[f.id] && prev[f.id].state !== 'error' && prev[f.id].state !== 'rolled');
+    if (broke) toast(`“${broke.name}” stopped working: ${app.results[broke.id].error}`, 'warn');
+  }
   app.meshes = m.meshes; app.buildMs = m.ms;
   const hidden = new Set(app.doc.hiddenBodies || []); m.meshes.forEach((x) => { x.hidden = hidden.has(x.name); });
   viewer.setMeshes(m.meshes, { ghost: app.mode === 'sketch' });
@@ -144,6 +150,10 @@ function frameFor(f) {
 // face reference points come back from the kernel; store them so the sketch can use them
 function syncRefs(results) {
   for (const r of results) {
+    // picked faces and edges follow the part: store where they are now
+    const ff = app.doc.features.find((x) => x.id === r.id);
+    if (ff && r.faceRef && ff.plane === 'face' && JSON.stringify(ff.face) !== JSON.stringify(r.faceRef)) { ff.face = r.faceRef; store.set('plato.doc', app.doc); }
+    if (ff && r.picks && JSON.stringify(ff.picks) !== JSON.stringify(r.picks)) { ff.picks = r.picks; store.set('plato.doc', app.doc); }
     if (!r.refPts) continue; const f = app.doc.features.find((x) => x.id === r.id); if (!f) continue;
     const cur = f.sketch.points.filter((p) => p.ref);
     const same = cur.length === r.refPts.length && r.refPts.every((q) => cur.some((p) => p.id === q.id && Math.abs(p.x - q.x) < 1e-7 && Math.abs(p.y - q.y) < 1e-7));

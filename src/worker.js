@@ -2,7 +2,7 @@
 import Module from 'manifold-3d';
 import { evalParams, evaluate } from './expr.js';
 import { solveSketch, extractRegions } from './solver.js';
-import { matchEdges, matchFace, frameFromFace } from './match.js';
+import { matchEdges, matchFace, frameFromFace, makeFaceRef, makeEdgeRef } from './match.js';
 import { analyze, edgeLines, displayMesh, edgePublicInfo, sub, add, dot, cross, norm } from './topo.js';
 
 let W = null; // manifold module
@@ -267,7 +267,7 @@ export function build(doc) {
     try {
       if (f.type === 'sketch') {
         const sk = JSON.parse(JSON.stringify(f.sketch));
-        let frame, refPts = null, outline = null;
+        let frame, refPts = null, outline = null, faceRef = null;
         if (f.plane === 'face') {
           const ref = f.face; if (!ref) throw new Error('Pick a face for this sketch.');
           const bi = bodies.findIndex((b) => b.name === ref.body);
@@ -275,6 +275,7 @@ export function build(doc) {
           const topo = topoOf(bodies[bi].shape); const idx = matchFace(ref, topo.faceInfo, boundsOf(bodies[bi].shape));
           if (idx < 0) throw new Error('Can’t find the face this sketch was on any more. Select the sketch and pick a face again.');
           const fc = topo.faceInfo[idx]; frame = frameFromFace(fc.center, fc.normal);
+          faceRef = { body: ref.body, ...makeFaceRef(fc, boundsOf(bodies[bi].shape)), frame }; // remember where the face is now, so further changes are followed too
           const fr = faceSketchRefs(topo, idx, frame); refPts = syncRefPoints(sk, fr.pts); outline = fr.outline;
         } else frame = { ...NAMED[f.plane || 'XY'] };
         frame = { ...frame, o: add(frame.o, frame.n, v(f.offset || 0, 'Offset')) };
@@ -282,7 +283,7 @@ export function build(doc) {
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);
         sketches[f.id] = { sk, frame };
-        results.push({ id: f.id, state: 'ok', dof: st.dof, frame, refPts, outline, bodies: f.plane === 'face' ? [f.face.body] : [] });
+        results.push({ id: f.id, state: 'ok', dof: st.dof, frame, refPts, outline, faceRef, bodies: f.plane === 'face' ? [f.face.body] : [] });
       } else if (f.type === 'extrude') {
         const s = sketches[f.sketchId];
         if (!s) throw new Error('Pick a sketch to extrude (it must come before this step and work).');
@@ -325,6 +326,7 @@ export function build(doc) {
           idx = matchEdges(picks, topo.edges.map(edgePublicInfo), bb);
           const lost = idx.filter((x) => x < 0).length;
           if (lost) throw new Error(`${lost} of the picked edges can’t be found after the change. Pick them again.`);
+          var newPicks = idx.map((k) => makeEdgeRef(edgePublicInfo(topo.edges[k]), bb));
         } else {
           const near = (a, b) => Math.abs(a - b) < 1e-4;
           idx = topo.edges.map((e, k) => k).filter((k) => {
@@ -338,7 +340,7 @@ export function build(doc) {
         const { out, skipped } = chamferSolid(sh, dd, idx, topo);
         if (out.isEmpty()) throw new Error('The chamfer removed everything. Try a smaller distance.');
         bodies[i].shape = out;
-        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], note: skipped ? `${skipped} curved edge(s) skipped: chamfers work on straight edges and round hole/post edges.` : null });
+        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], picks: f.edges === 'pick' ? newPicks : undefined, note: skipped ? `${skipped} curved edge(s) skipped: chamfers work on straight edges and round hole/post edges.` : null });
       } else if (f.type === 'fillet') {
         throw new Error('3D fillets aren’t available. Use “Round corners” on the Extrude or Box instead, or a Chamfer.');
       } else results.push({ id: f.id, state: 'ok' });
