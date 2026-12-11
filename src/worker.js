@@ -353,7 +353,7 @@ export function build(doc) {
   }
   const meshes = bodies.map((b) => {
     const topo = topoOf(b.shape); const dm = displayMesh(topo); const el = edgeLines(topo);
-    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), area: b.shape.surfaceArea(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
+    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
   });
   // free WASM memory of everything except the final bodies
   const keep = new Set(bodies.map((b) => b.shape));
