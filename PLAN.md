@@ -20,6 +20,7 @@ A parametric CAD tool that runs entirely in the browser, with no account and no 
    - Live **degrees-of-freedom** feedback: blue geometry is still free, black/white geometry is fully defined. A constraint that conflicts or repeats another is rejected with an explanation. This feedback is the core teaching moment.
 3. **Features** build up the history tree:
    - Extrude: new body / add / cut; blind, symmetric, reversed or through-all; optional **round corners** (rounds the vertical corners of the profile) and **taper** (far end at a % of the size: funnels, feet, pyramids, cones)
+   - Revolve: spin a closed sketch around the sketch's vertical or horizontal axis or one of its lines, all the way or part way (knobs, wheels, rings, caps)
    - Box and Cylinder: quick primitives with position, Tinkercad-style (Box also has round corners)
    - Shell: hollow out a body with a wall thickness and an open face
    - Chamfer: on edges picked one by one in 3D, or on a whole group (vertical, top, bottom, all). Works on straight edges, hole and post rims (countersinks) and rounded outlines

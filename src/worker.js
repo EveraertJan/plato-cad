@@ -300,6 +300,32 @@ export function build(doc) {
         const sym = f.direction === 'symmetric' || f.throughAll;
         const hit = addSolid(f, extrudeCS(cs, s.frame, 0, sym ? d : f.direction === 'reverse' ? -d : d, taper, sym));
         results.push({ id: f.id, state: 'ok', bodies: hit });
+      } else if (f.type === 'revolve') {
+        // spin a closed sketch around an axis in its plane: the sketch's vertical or horizontal axis, or one of its lines
+        const s = sketches[f.sketchId];
+        if (!s) throw new Error('Pick a sketch to revolve (it must come before this step and work).');
+        const ang = v(f.angle ?? 360, 'Angle'); if (!(Math.abs(ang) > 0.01) || Math.abs(ang) > 360) throw new Error('Angle must be between 0 and 360°');
+        let P = [0, 0], D = [0, 1], axisLine = null;
+        if (f.axis === 'x') D = [1, 0];
+        else if (f.axis && f.axis !== 'y') {
+          const l = s.sk.lines.find((x) => x.id === f.axis); if (!l) throw new Error('The axis line isn’t in the sketch any more. Pick another axis.');
+          const a2 = s.sk.points.find((p) => p.id === l.p1), b2 = s.sk.points.find((p) => p.id === l.p2);
+          const L = Math.hypot(b2.x - a2.x, b2.y - a2.y); if (L < 1e-9) throw new Error('The axis line has no length.');
+          P = [a2.x, a2.y]; D = [(b2.x - a2.x) / L, (b2.y - a2.y) / L]; axisLine = l.id;
+        }
+        // the axis line itself must not become part of the shape when it is a construction line; a normal line may form an edge of it
+        const sk2 = axisLine ? { ...s.sk, lines: s.sk.lines.filter((l) => l.id !== axisLine || !l.construction) } : s.sk;
+        let cs = profile(sk2, 0);
+        const theta = (Math.atan2(D[1], D[0]) * 180) / Math.PI - 90; // turn the axis onto the 2D Y axis
+        cs = T(T(cs.translate([-P[0], -P[1]])).rotate(-theta));
+        const bb = cs.bounds();
+        if (bb.min[0] < -1e-6 && bb.max[0] > 1e-6) throw new Error('The shape crosses the axis. Keep it on one side of the axis (it may touch it).');
+        let R = [D[1], -D[0]];
+        if (bb.max[0] <= 1e-6) { cs = T(cs.mirror([1, 0])); R = [-R[0], -R[1]]; } // shape on the other side: flip
+        const fr = s.frame; const to3 = (q) => [0, 1, 2].map((k) => fr.x[k] * q[0] + fr.y[k] * q[1]);
+        const X = to3(R), Z = to3(D), Y = cross(Z, X); const O = add(fr.o, to3(P));
+        const solid = T(T(cs.revolve(segsFor(Math.max(Math.abs(bb.min[0]), Math.abs(bb.max[0]))), ang)).transform([...X, 0, ...Y, 0, ...Z, 0, ...O, 1]));
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'box') {
         const sx = v(f.sx, 'Width'), sy = v(f.sy, 'Depth'), sz = v(f.sz, 'Height');
         if (sx <= 0 || sy <= 0 || sz <= 0) throw new Error('Sizes must be more than 0');

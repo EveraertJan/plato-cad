@@ -14,6 +14,7 @@ const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ==
 const TYPES = {
   sketch: { label: 'Sketch', icon: '✎', min: 1, help: 'A flat drawing on a plane. Everything starts here.' },
   extrude: { label: 'Extrude', icon: '⇡', min: 1, help: 'Gives a closed sketch thickness: add material or cut it away.' },
+  revolve: { label: 'Revolve', icon: '↻', min: 2, help: 'Spins a closed sketch around an axis: knobs, wheels, rings, bottle caps, funnels.' },
   box: { label: 'Box', icon: '▣', min: 2, help: 'A quick block, no sketch needed.' },
   cylinder: { label: 'Cylinder', icon: '◉', min: 2, help: 'A quick round post or hole.' },
   fillet: { label: 'Fillet', icon: '◜', min: 99, help: 'No longer available: use Round corners on an Extrude or Box.' },
@@ -23,6 +24,7 @@ const TYPES = {
 const DEFAULTS = {
   sketch: () => ({ plane: 'XY', offset: '0', shiftX: '0', shiftY: '0', sketch: emptySketch() }),
   extrude: () => ({ distance: '10', direction: 'normal', mode: 'add', throughAll: false, corner: '0', taper: '100' }),
+  revolve: () => ({ axis: 'y', angle: '360', mode: 'add' }),
   box: () => ({ sx: '20', sy: '20', sz: '20', x: '0', y: '0', z: '0', centered: false, mode: 'add', corner: '0' }),
   cylinder: () => ({ d: '10', h: '20', x: '0', y: '0', z: '0', mode: 'add' }),
   shell: () => ({ thickness: '2', open: 'top', body: 'last' }),
@@ -38,6 +40,7 @@ const FIELDS = {
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
     { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
     { k: 'taper', label: 'Taper: size of the far end', kind: 'expr', unit: '%', min: 2, show: (f) => !f.throughAll, hint: '100 = straight walls · 50 = half size · 0 = a point (pyramid or cone)' }],
+  revolve: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'axis', label: 'Axis', kind: 'axis' }, { k: 'angle', label: 'Angle', kind: 'expr', unit: '°', hint: '360 = all the way round' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['topbottom', 'Top and bottom (a tube)'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
@@ -278,7 +281,7 @@ function addFeature(type) {
   if (app.mode === 'sketch') exitSketch();
   const f = { id: newFid(), type, name: nextName(type), ...DEFAULTS[type]() };
   const idx = app.selectedId ? app.doc.features.findIndex((x) => x.id === app.selectedId) + 1 : app.doc.features.length;
-  if (type === 'extrude') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; }
+  if (type === 'extrude' || type === 'revolve') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; }
   mutate(() => { app.doc.features.splice(idx, 0, f); app.selectedId = f.id; });
   renderProps();
   if (type === 'sketch') enterSketch(f.id);
@@ -381,7 +384,7 @@ function renderHistory() {
   // which parts does each step belong to? a sketch belongs to the parts its extrudes made or changed
   const hidden = new Set(app.doc.hiddenBodies || []); const partsOf = new Map();
   for (const f of app.doc.features) partsOf.set(f.id, new Set(app.results[f.id]?.bodies || []));
-  for (const f of app.doc.features) if (f.type === 'extrude' && partsOf.has(f.sketchId)) for (const b of partsOf.get(f.id)) partsOf.get(f.sketchId).add(b);
+  for (const f of app.doc.features) if ((f.type === 'extrude' || f.type === 'revolve') && partsOf.has(f.sketchId)) for (const b of partsOf.get(f.id)) partsOf.get(f.sketchId).add(b);
   const isHidden = (f) => { const ps = partsOf.get(f.id); return hidden.size > 0 && ps.size > 0 && [...ps].every((b) => hidden.has(b)); };
   list.innerHTML = app.doc.features.map((f, i) => {
     const r = app.results[f.id]; const t = TYPES[f.type];
@@ -407,13 +410,21 @@ $('#history').addEventListener('click', (e) => {
 });
 
 function showSelectedSketch() {
-  const f = app.doc.features.find((x) => x.id === app.selectedId);
+  const sel = app.doc.features.find((x) => x.id === app.selectedId);
+  // a selected revolve shows its sketch and its axis
+  const f = sel?.type === 'revolve' ? app.doc.features.find((x) => x.id === sel.sketchId) : sel;
   if (!f || f.type !== 'sketch' || app.mode === 'sketch' || app.pick) { viewer.setOverlayLines([]); return; }
   const F = frameFor(f);
   const P = (x, y) => [0, 1, 2].map((k) => F.o[k] + F.x[k] * x + F.y[k] * y);
   const segs = []; const pt = (id) => f.sketch.points.find((p) => p.id === id);
   for (const l of f.sketch.lines) { const a = pt(l.p1), b = pt(l.p2); segs.push(...P(a.x, a.y), ...P(b.x, b.y)); }
   for (const c of f.sketch.circles) { const ctr = pt(c.c); for (let i = 0; i < 48; i++) { const a1 = (i / 48) * Math.PI * 2, a2 = ((i + 1) / 48) * Math.PI * 2; segs.push(...P(ctr.x + c.r * Math.cos(a1), ctr.y + c.r * Math.sin(a1)), ...P(ctr.x + c.r * Math.cos(a2), ctr.y + c.r * Math.sin(a2))); } }
+  if (sel.type === 'revolve') {
+    let Pa = [0, 0], D = [0, 1]; if (sel.axis === 'x') D = [1, 0];
+    else if (sel.axis && sel.axis !== 'y') { const l = f.sketch.lines.find((x) => x.id === sel.axis); if (l) { const a = pt(l.p1), b = pt(l.p2); const L = Math.hypot(b.x - a.x, b.y - a.y) || 1; Pa = [a.x, a.y]; D = [(b.x - a.x) / L, (b.y - a.y) / L]; } }
+    const ext = Math.max(20, ...f.sketch.points.map((p) => Math.hypot(p.x - Pa[0], p.y - Pa[1]))) * 1.3;
+    for (let t = -ext; t < ext; t += 6) segs.push(...P(Pa[0] + D[0] * t, Pa[1] + D[1] * t), ...P(Pa[0] + D[0] * Math.min(t + 3.5, ext), Pa[1] + D[1] * Math.min(t + 3.5, ext))); // dashed axis
+  }
   viewer.setOverlayLines(segs);
 }
 
@@ -469,6 +480,10 @@ function renderProps() {
     if (fd.kind === 'select') return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${fd.opts.map(([val, lab]) => `<option value="${val}" ${v === val ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>`;
     if (fd.kind === 'check') return `<label class="chk"><input type="checkbox" data-k="${fd.k}" ${v ? 'checked' : ''}> ${fd.label}</label>`;
     if (fd.kind === 'sketch') { const sks = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch'); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}">${sks.length ? '' : '<option value="">(make a sketch first)</option>'}${sks.map((s) => `<option value="${s.id}" ${v === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`; }
+    if (fd.kind === 'axis') {
+      const sk = app.doc.features.find((x) => x.id === f.sketchId)?.sketch; const lines = sk ? sk.lines : [];
+      return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="y" ${v === 'y' ? 'selected' : ''}>Sketch’s vertical axis (through the origin)</option><option value="x" ${v === 'x' ? 'selected' : ''}>Sketch’s horizontal axis (through the origin)</option>${lines.map((l, k) => `<option value="${l.id}" ${v === l.id ? 'selected' : ''}>Line ${k + 1}${l.construction ? ' (construction)' : ''}</option>`).join('')}</select><small class="muted">The shape must stay on one side of the axis.</small></label>`;
+    }
     if (fd.kind === 'body') { const names = app.meshes.map((m) => m.name); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">Latest body</option>${app.meshes.map((m) => `<option value="${esc(m.name)}" ${v === m.name ? 'selected' : ''}>${esc(m.label || m.name)}</option>`).join('')}</select></label>`; }
     return '';
   };
