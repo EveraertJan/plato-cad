@@ -138,13 +138,15 @@ function erodeZ(man, t) {
 }
 function shellSolid(man, t, open) {
   const { Manifold } = W;
+  const both = open === 'topbottom'; if (both) open = 'top';
   const R = ROT_TO_Z[open] || ROT_TO_Z.top; const Rinv = transpose3(R);
   const s = T(man.transform(R));
   const inner = isPrismZ(s) ? erodeZ(s, t) : T(s.minkowskiDifference(T(Manifold.cube([2 * t, 2 * t, 2 * t], true))));
   if (!inner || inner.isEmpty()) throw new Error('The wall is too thick for this part: nothing is left inside.');
-  const top = inner.boundingBox().max[2]; const sec = T(inner.slice(top - 1e-3));
-  const ext = T(T(sec.extrude(1e4)).translate([0, 0, top - 1e-3]));
-  const cavity = T(inner.add(ext));
+  const ib = inner.boundingBox(); const top = ib.max[2];
+  const sec = T(inner.slice(top - 1e-3));
+  let cavity = T(inner.add(T(T(sec.extrude(1e4)).translate([0, 0, top - 1e-3]))));
+  if (both) { const bot = ib.min[2]; const secB = T(inner.slice(bot + 1e-3)); cavity = T(cavity.add(T(T(secB.extrude(1e4)).translate([0, 0, bot + 1e-3 - 1e4])))); } // open at both ends: a tube
   return T(T(s.subtract(cavity)).transform(Rinv));
 }
 

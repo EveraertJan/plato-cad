@@ -215,8 +215,11 @@ body.sketching #sk-hint{display:block}
 .pop-hint{font-size:12px;color:var(--muted);margin-top:8px}.pop-err{font-size:13px;color:var(--err);margin-top:4px;font-weight:500}
 #loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,86%);background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:16px;box-shadow:none;text-align:center;font-size:13px}
 .bar{height:8px;border-radius:2px;border:1px solid var(--ink);overflow:hidden;margin-top:10px}#load-bar{height:100%;width:2%;background:var(--accent);transition:width .2s}
-#busy{position:absolute;right:14px;bottom:12px;font-size:12px;color:var(--muted)}
-body.sketching #busy{display:none}
+#busy{position:absolute;left:12px;top:12px;z-index:9;display:flex;align-items:center;gap:10px;padding:7px 12px 7px 10px;background:var(--bg);border:1px solid var(--ink);font-size:13px;font-weight:500}
+#busy[hidden]{display:none}body.sketching #busy{top:auto;bottom:58px;left:auto;right:12px}body.picking #busy{top:62px}
+#busy .bar2{width:46px;height:8px;border:1px solid var(--ink);background:var(--stip-dense);background-size:3px 3px;animation:crawl .6s linear infinite}
+@keyframes crawl{from{background-position:0 0}to{background-position:6px 0}}
+@media (prefers-reduced-motion:reduce){#busy .bar2{animation:none}}
 #coach{position:absolute;left:12px;bottom:12px;width:min(360px,calc(100% - 24px));background:var(--panel);border:1px solid var(--ink);border-radius:2px;box-shadow:none;padding:12px 14px;z-index:10}
 body.sketching #coach{bottom:58px}
 #coach .ch{display:flex;align-items:center;gap:8px}#coach .ch b{flex:1}
@@ -251,7 +254,7 @@ body.sketching #coach{bottom:58px}
   <div id="sk-hint" class="shade"></div>
   <div id="popover" class="shade" hidden></div>
   <div id="loading" class="shade"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
-  <div id="busy" hidden>Rebuilding…</div>
+  <div id="busy" class="shade" role="status" aria-live="polite" hidden><span class="bar2"></span>Calculating the model…</div>
   <div id="coach" class="shade" hidden></div>
 </main>
 

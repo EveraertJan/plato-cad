@@ -40,7 +40,7 @@ const FIELDS = {
     { k: 'taper', label: 'Taper: size of the far end', kind: 'expr', unit: '%', min: 2, show: (f) => !f.throughAll, hint: '100 = straight walls · 50 = half size · 0 = a point (pyramid or cone)' }],
   box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
   cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
-  shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
+  shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['topbottom', 'Top and bottom (a tube)'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
   fillet: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
   chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
 };
@@ -110,7 +110,7 @@ worker.onmessage = (ev) => {
 worker.onerror = (e) => { $('#load-txt').textContent = 'The geometry engine failed to start. ' + (e.message || ''); };
 worker.postMessage({ type: 'init', wasmUrl: new URL('./kernel.wasm', location.href).href });
 
-let rebuildTimer = 0;
+let rebuildTimer = 0, busyTimer = 0;
 function rebuild(now = false) {
   clearTimeout(rebuildTimer);
   rebuildTimer = setTimeout(() => {
@@ -118,12 +118,12 @@ function rebuild(now = false) {
     const doc = JSON.parse(JSON.stringify(app.doc));
     if (app.mode === 'sketch') doc.rollback = doc.features.findIndex((f) => f.id === editor.feature.id) + 1;
     if (app.pick?.fid) doc.rollback = doc.features.findIndex((f) => f.id === app.pick.fid);
-    $('#busy').hidden = false;
+    clearTimeout(busyTimer); busyTimer = setTimeout(() => { $('#busy').hidden = false; }, 150);
     worker.postMessage({ type: 'build', id: ++buildId, doc });
   }, now ? 0 : 180);
 }
 function applyBuild(m) {
-  if (m.id === buildId) $('#busy').hidden = true;
+  if (m.id === buildId) { clearTimeout(busyTimer); $('#busy').hidden = true; }
   const prev = app.results; const firstBuild = !app.builtOnce; app.builtOnce = true;
   app.results = Object.fromEntries(m.results.map((r) => [r.id, r]));
   // tell the student when a change breaks a step, instead of the step silently dropping out of the model
