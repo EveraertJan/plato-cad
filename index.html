@@ -242,17 +242,23 @@ body.sketching #coach{bottom:58px}
   <div id="sk-hint" class="shade"></div>
   <div id="popover" class="shade" hidden></div>
   <div id="loading" class="shade"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
+  <div id="paused" class="shade" role="status" hidden title="The model shows your last update">Updates paused <button class="btn primary" id="paused-go" title="Ctrl + Enter">Update model</button></div>
   <div id="busy" class="shade" role="status" aria-live="polite" hidden><span class="bar2"></span>Calculating the model…</div>
   <div id="coach" class="shade" hidden></div>
 </main>
 
 <style>
-footer{grid-area:status;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--ink);background:var(--panel);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#status-main{overflow:hidden;text-overflow:ellipsis}
+footer{grid-area:status;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;border-top:1px solid var(--ink);background:var(--panel);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status-main{overflow:hidden;text-overflow:ellipsis}footer .grow{flex:1}
+.livet{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 8px;border:1px solid transparent;border-radius:2px;background:none;cursor:pointer;font-size:12.5px;white-space:nowrap}.livet:hover{border-color:var(--ink)}
+.livet .sw{width:24px;height:12px;border:1px solid var(--ink);border-radius:7px;position:relative}.livet .sw::after{content:'';position:absolute;top:1px;left:13px;width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.livet.off .sw{background:var(--stip-light)}.livet.off .sw::after{left:1px;background:var(--bg);border:1px solid var(--ink);width:6px;height:6px}
+#paused{position:absolute;left:12px;top:12px;z-index:9;display:flex;align-items:center;gap:10px;padding:6px 6px 6px 12px;background:var(--bg);border:1px solid var(--ink);font-size:13px}#paused[hidden]{display:none}
+body.sketching #paused{top:auto;bottom:58px;left:auto;right:12px}body.picking #paused{top:62px}#paused .btn{height:30px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:0}.dot.ok{background:var(--ink)}.dot.free{border:1px dotted var(--ink)}.dot.err{background:var(--err)}
 @media (max-width:900px){footer{white-space:normal;padding:8px 14px}}
 </style>
-<footer><span id="status-main">Starting…</span></footer>
+<footer><span id="status-main">Starting…</span><span class="grow"></span><button id="live-toggle" class="livet" data-min="2" aria-pressed="true" title="Pause to make many changes at once without waiting for each rebuild"><span class="sw"></span>Live updates: <b id="live-state">on</b></button></footer>
 
 <aside id="right"><div id="props"></div><section id="cons-panel"><h3>Constraints in this sketch <span id="cons-count" class="muted"></span></h3><ul id="cons-list"></ul></section></aside>
 </div>

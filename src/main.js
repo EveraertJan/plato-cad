@@ -111,10 +111,22 @@ worker.onerror = (e) => { $('#load-txt').textContent = 'The geometry engine fail
 worker.postMessage({ type: 'init', wasmUrl: new URL('./kernel.wasm', location.href).href });
 
 let rebuildTimer = 0, busyTimer = 0;
+app.live = true; app.stale = false;
+function showPaused() {
+  $('#paused').hidden = app.live || !app.stale;
+  const t = $('#live-toggle'); t.setAttribute('aria-pressed', String(app.live)); t.classList.toggle('off', !app.live);
+  $('#live-state').textContent = app.live ? 'on' : 'paused';
+}
+$('#live-toggle').onclick = () => { app.live = !app.live; showPaused(); if (app.live && app.stale) rebuild(true); toast(app.live ? 'Live updates on' : 'Live updates paused: make your changes, then click “Update model”.', 'info'); };
+$('#paused-go').onclick = () => rebuild(true);
+// Live updates can be paused while making many changes; edits then wait until “Update model”.
+// Explicit actions (entering a sketch, picking, opening a file) still rebuild right away.
 function rebuild(now = false) {
   clearTimeout(rebuildTimer);
+  if (!now && !app.live) { app.stale = true; showPaused(); return; }
   rebuildTimer = setTimeout(() => {
     if (!engineReady) return;
+    app.stale = false; showPaused();
     const doc = JSON.parse(JSON.stringify(app.doc));
     if (app.mode === 'sketch') doc.rollback = doc.features.findIndex((f) => f.id === editor.feature.id) + 1;
     if (app.pick?.fid) doc.rollback = doc.features.findIndex((f) => f.id === app.pick.fid);
@@ -670,6 +682,7 @@ document.addEventListener('keydown', (e) => {
   const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (inField) return; e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { if (inField) return; e.preventDefault(); doRedo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && app.stale) { e.preventDefault(); rebuild(true); return; }
   if (inField) return;
   if (app.pick && e.key === 'Escape') { stopPick(); return; }
   if (app.mode === 'sketch') {
