@@ -613,7 +613,7 @@ function exportCAD(format) {
   closeMenus();
   if (!engineReady) { toast('The geometry engine is still loading, one moment.', 'info'); return; }
   if (!app.meshes.length) { toast('There’s no solid to export yet.', 'info'); return; }
-  exportOne('all', format).then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
+  exportOne('all', format).then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && (format === 'stl' || format === '3mf')) { app.flags.exported = true; checkLesson(); } })
     .catch((e) => toast('Export failed: ' + e.message, 'warn'));
 }
 let exportSeq = 0;
@@ -635,6 +635,7 @@ async function exportParts() {
   } catch (e) { toast('Export failed: ' + e.message, 'warn'); }
 }
 $('#exp-stl').onclick = () => exportCAD('stl');
+$('#exp-3mf').onclick = () => exportCAD('3mf');
 $('#exp-step').onclick = () => exportCAD('step');
 // smoothness of round surfaces, on screen and in the STL (saved with the project)
 function renderQuality() { const q = app.doc.quality || 'normal'; document.querySelectorAll('#quality button').forEach((b) => b.classList.toggle('on', b.dataset.q === q)); }

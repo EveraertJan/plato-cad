@@ -1,5 +1,5 @@
 // Offline cache: the geometry engine (23 MB) is downloaded once, then Plato opens instantly, even without internet.
-const VERSION = 'plato-occ-1';
+const VERSION = 'plato-occ-2';
 const ENGINE = 'plato-engine-occ-7.7'; // the engine changes rarely: its own cache survives app updates
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(VERSION).then((c) => c.addAll(['./', 'app.js', 'worker.js']).catch(() => {}))); });
 self.addEventListener('activate', (e) => {

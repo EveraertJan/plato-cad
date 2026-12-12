@@ -3,6 +3,7 @@ import opencascade from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { evalParams, evaluate } from './expr.js';
 import { solveSketch, extractRegions } from './solver.js';
+import { makeZip } from './zip.js';
 import { matchEdges, matchFace, frameFromFace, makeFaceRef, makeEdgeRef } from './match.js';
 
 let lastBodies = [];
@@ -376,9 +377,30 @@ export async function exportFile(format, which = 'all') {
     return await blob.arrayBuffer();
   }
   // export is finer than the screen; the smoothness setting scales both
+  if (format === '3mf') return await make3MF(bodies);
   const fine = { tolerance: quality.tolerance / 3, angularTolerance: quality.angularTolerance / 1.5 };
   const shape = bodies.length === 1 ? bodies[0].shape : r.makeCompound(bodies.map((b) => b.shape));
   return await shape.blobSTL({ ...fine, binary: true }).arrayBuffer();
+}
+
+// 3MF: one zip with an XML model; every part is its own named object (slicers show them as separate parts)
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+async function make3MF(bodies) {
+  const opts = { tolerance: quality.tolerance / 3, angularTolerance: quality.angularTolerance / 1.5 };
+  const objs = bodies.map((b, i) => {
+    const m = b.shape.mesh(opts); const key = new Map(); const remap = new Int32Array(m.vertices.length / 3); const vx = [];
+    for (let k = 0; k < remap.length; k++) { // weld the copies at face borders so the mesh is closed
+      const x = m.vertices[k * 3], y = m.vertices[k * 3 + 1], z = m.vertices[k * 3 + 2]; const h = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+      let j = key.get(h); if (j == null) { j = vx.length; key.set(h, j); vx.push(`<vertex x="${+x.toFixed(5)}" y="${+y.toFixed(5)}" z="${+z.toFixed(5)}"/>`); } remap[k] = j;
+    }
+    const tr = []; for (let t = 0; t < m.triangles.length; t += 3) { const a = remap[m.triangles[t]], c = remap[m.triangles[t + 1]], d = remap[m.triangles[t + 2]]; if (a !== c && c !== d && a !== d) tr.push(`<triangle v1="${a}" v2="${c}" v3="${d}"/>`); }
+    return `<object id="${i + 1}" name="${esc(b.label || b.name)}" type="model"><mesh><vertices>${vx.join('')}</vertices><triangles>${tr.join('')}</triangles></mesh></object>`;
+  });
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">Plato</metadata><resources>${objs.join('')}</resources><build>${bodies.map((_, i) => `<item objectid="${i + 1}"/>`).join('')}</build></model>`;
+  const types = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
+  const enc = new TextEncoder();
+  return await makeZip([{ name: '[Content_Types].xml', data: enc.encode(types) }, { name: '_rels/.rels', data: enc.encode(rels) }, { name: '3D/3dmodel.model', data: enc.encode(model) }]).arrayBuffer();
 }
 
 let ready = null;
