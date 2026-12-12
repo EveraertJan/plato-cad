@@ -6,7 +6,8 @@
   "author": "",
   "dependencies": {
     "esbuild": "^0.28.2",
-    "manifold-3d": "^4.0.0",
+    "replicad": "^1.2.2",
+    "replicad-opencascadejs": "^1.2.1",
     "three": "^0.187.0"
   },
   "type": "module"

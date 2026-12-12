@@ -17,7 +17,7 @@ const TYPES = {
   revolve: { label: 'Revolve', icon: '↻', min: 2, help: 'Spins a closed sketch around an axis: knobs, wheels, rings, bottle caps, funnels.' },
   box: { label: 'Box', icon: '▣', min: 2, help: 'A quick block, no sketch needed.' },
   cylinder: { label: 'Cylinder', icon: '◉', min: 2, help: 'A quick round post or hole.' },
-  fillet: { label: 'Fillet', icon: '◜', min: 99, help: 'No longer available: use Round corners on an Extrude or Box.' },
+  fillet: { label: 'Fillet', icon: '◜', min: 3, help: 'Rounds edges. Nicer to hold, stronger corners. Do it before a shell when you can.' },
   shell: { label: 'Shell', icon: '◫', min: 2, help: 'Hollows out a body with an even wall. Great for enclosures.' },
   chamfer: { label: 'Chamfer', icon: '◸', min: 2, help: 'Bevels edges at 45°. A small one on the bottom edge stops the first layer from bulging; on a hole it makes a countersink.' },
 };
@@ -98,6 +98,8 @@ const editor = new SketchEditor({
 viewer.onResize = () => { if (app.mode === 'sketch') { editor.camera(); editor.render(); } };
 
 // ---------------------------------------------------------------- worker
+// offline: keep the engine and app in the browser's cache (works on the website, not inside other frames)
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.claude) { try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch { /* not allowed here */ } }
 const worker = new Worker(new URL('./worker.js', location.href), { type: 'module' });
 let buildId = 0, lastApplied = 0, engineReady = false; const pending = new Map();
 worker.onmessage = (ev) => {
@@ -264,7 +266,7 @@ let saveTimer = 0;
 function changed({ rebuildNow = false } = {}) {
   const { scope, errors } = evalParams(app.doc.params); app.scope = scope; app.paramErrors = errors;
   clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set('plato.doc', app.doc), 300);
-  rebuild(rebuildNow); renderHistory(); renderParams(); checkLesson();
+  rebuild(rebuildNow); renderHistory(); renderParams(); checkLesson(); renderQuality();
   if (app.mode === 'sketch') updateSketchToolbar();
 }
 function restore(json) {
@@ -611,11 +613,11 @@ function exportCAD(format) {
   closeMenus();
   if (!engineReady) { toast('The geometry engine is still loading, one moment.', 'info'); return; }
   if (!app.meshes.length) { toast('There’s no solid to export yet.', 'info'); return; }
-  exportOne('all').then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
+  exportOne('all', format).then((buf) => saveFile(`${safeName()}.${format}`, new Blob([buf]))).then((ok) => { if (ok && format === 'stl') { app.flags.exported = true; checkLesson(); } })
     .catch((e) => toast('Export failed: ' + e.message, 'warn'));
 }
 let exportSeq = 0;
-function exportOne(which) { const id = 2e6 + ++exportSeq; return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'export', id, format: 'stl', which }); }); }
+function exportOne(which, format = 'stl') { const id = 2e6 + ++exportSeq; return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'export', id, format, which }); }); }
 // one STL per part, named after the step that created it, together in one .zip
 async function exportParts() {
   closeMenus();
@@ -633,6 +635,11 @@ async function exportParts() {
   } catch (e) { toast('Export failed: ' + e.message, 'warn'); }
 }
 $('#exp-stl').onclick = () => exportCAD('stl');
+$('#exp-step').onclick = () => exportCAD('step');
+// smoothness of round surfaces, on screen and in the STL (saved with the project)
+function renderQuality() { const q = app.doc.quality || 'normal'; document.querySelectorAll('#quality button').forEach((b) => b.classList.toggle('on', b.dataset.q === q)); }
+document.querySelectorAll('#quality button').forEach((b) => { b.onclick = (ev) => { ev.stopPropagation(); if ((app.doc.quality || 'normal') === b.dataset.q) return; mutate(() => { app.doc.quality = b.dataset.q; }); }; });
+renderQuality();
 $('#exp-parts').onclick = () => exportParts();
 $('#exp-svg').onclick = () => startSvgPick();
 $('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };

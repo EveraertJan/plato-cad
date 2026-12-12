@@ -55,6 +55,7 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
 .menu{position:absolute;right:0;top:42px;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:2px;box-shadow:none;padding:6px;min-width:230px}
 .mi{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:2px;cursor:pointer}.mi:hover{background:var(--hover)}
 .mi small{display:block;color:var(--muted);font-size:12px}
+.qrow{cursor:default;border-top:1px solid var(--line,var(--ink));margin-top:4px;padding-top:10px}.qrow:hover{background:none}.qrow>span:first-child{display:block;font-weight:600;margin-bottom:6px}.qrow .seg{flex-wrap:nowrap}.qrow .seg button{height:28px;flex:1 1 0;padding:0 4px}
 @media (max-width:600px){header{gap:5px;padding:0 8px}header .btn{padding:0 9px}.brand{font-size:0;gap:0}#level button{min-width:26px}}
 @media (max-width:900px){.app{grid-template:"top" 54px "view" 58vh "status" auto "left" auto "right" auto / 100%;height:auto;min-height:100%}body{overflow:auto}#docname,.hide-s{display:none}}
 </style>
@@ -69,7 +70,7 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
   <div class="mwrap"><button class="btn" data-menu="m-file">File</button><div class="menu shade" id="m-file" hidden>
     <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button></div></div>
   <div class="mwrap"><button class="btn primary" data-menu="m-exp">Export</button><div class="menu shade" id="m-exp" hidden>
-    <button class="mi" id="exp-stl"><b>STL, all parts</b><small>One file for your slicer and 3D printer</small></button><button class="mi" id="exp-parts"><b>STL, each part separately</b><small>One file per part (e.g. box and lid), in a .zip</small></button><button class="mi" id="exp-svg"><b>Face as SVG</b><small>Click a flat face: its outline, 1:1 in mm (laser cutter, drawings)</small></button></div></div>
+    <button class="mi" id="exp-stl"><b>STL, all parts</b><small>One file for your slicer and 3D printer</small></button><button class="mi" id="exp-parts"><b>STL, each part separately</b><small>One file per part (e.g. box and lid), in a .zip</small></button><button class="mi" id="exp-step"><b>STEP</b><small>Exact shape for other CAD programs (Onshape, Fusion, FreeCAD)</small></button><button class="mi" id="exp-svg"><b>Face as SVG</b><small>Click a flat face: its outline, 1:1 in mm (laser cutter, drawings)</small></button><div class="mi qrow"><span>Round surfaces</span><span id="quality" class="seg"><button data-q="draft">Coarse</button><button data-q="normal">Normal</button><button data-q="fine">Smooth</button></span><small>More smooth = bigger STL, slower to calculate</small></div></div></div>
   <input type="file" id="open-file" accept=".json,application/json" hidden>
 </header>
 
@@ -241,7 +242,7 @@ body.sketching #coach{bottom:58px}
   <div class="vbar shade" id="pickbar"><span id="pick-txt"></span><button class="btn primary" id="pick-done">Done</button></div>
   <div id="sk-hint" class="shade"></div>
   <div id="popover" class="shade" hidden></div>
-  <div id="loading" class="shade"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching.</div></div>
+  <div id="loading" class="shade"><div id="load-txt">Loading the geometry engine…</div><div class="bar"><div id="load-bar"></div></div><div class="muted" style="margin-top:8px">You can already start sketching. Only the first time: after this, Plato opens instantly.</div></div>
   <div id="paused" class="shade" role="status" hidden title="The model shows your last update">Updates paused <button class="btn primary" id="paused-go" title="Ctrl + Enter">Update model</button></div>
   <div id="busy" class="shade" role="status" aria-live="polite" hidden><span class="bar2"></span>Calculating the model…</div>
   <div id="coach" class="shade" hidden></div>

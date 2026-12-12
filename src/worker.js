@@ -1,75 +1,114 @@
-// Geometry worker: rebuilds the feature history with Manifold (mesh CSG, ~0.6 MB WASM).
-import Module from 'manifold-3d';
+// Geometry worker: rebuilds the feature history with OpenCascade (exact B-rep, via replicad).
+import opencascade from 'replicad-opencascadejs';
+import * as r from 'replicad';
 import { evalParams, evaluate } from './expr.js';
 import { solveSketch, extractRegions } from './solver.js';
 import { matchEdges, matchFace, frameFromFace, makeFaceRef, makeEdgeRef } from './match.js';
-import { analyze, edgeLines, displayMesh, edgePublicInfo, sub, add, dot, cross, norm } from './topo.js';
 
-let W = null; // manifold module
 let lastBodies = [];
-let arena = [];
-const T = (x) => { arena.push(x); return x; };
+let quality = { tolerance: 0.03, angularTolerance: 0.15 };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const T = (v) => v.toTuple();
 
 async function init(wasmUrl) {
   const res = await fetch(wasmUrl);
-  const total = Number(res.headers.get('content-length')) || 610000;
-  const reader = res.body.getReader(); const chunks = []; let loaded = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); loaded += value.length; postMessage({ type: 'progress', loaded, total }); }
+  let total = Number(res.headers.get('content-length')) || 0; if (total < 2e7) total = 22942327; // compressed transfers report the smaller size
+  const reader = res.body.getReader(); const chunks = []; let loaded = 0; let lastPost = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); loaded += value.length; if (loaded - lastPost > 250000) { if (loaded > total) total = loaded; postMessage({ type: 'progress', loaded, total }); lastPost = loaded; } }
   const buf = new Uint8Array(loaded); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
-  W = await Module({ wasmBinary: buf.buffer, locateFile: () => wasmUrl });
-  W.setup();
+  postMessage({ type: 'progress', loaded, total: loaded });
+  const oc = await opencascade({ wasmBinary: buf.buffer, locateFile: () => wasmUrl });
+  r.setOC(oc);
 }
-export function initWith(mod) { W = mod; }
+export function setOC(oc) { r.setOC(oc); }
 
 const NAMED = {
   XY: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], n: [0, 0, 1] },
   XZ: { o: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], n: [0, -1, 0] },
   YZ: { o: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], n: [1, 0, 0] },
 };
-const mat = (fr) => [...fr.x, 0, ...fr.y, 0, ...fr.n, 0, ...fr.o, 1]; // column-major local→world
-const segsFor = (r) => Math.max(24, Math.min(160, Math.round((2 * Math.PI * r) / 0.6)));
+const plane = (fr, o = fr.o) => new r.Plane(o, fr.x, fr.n);
+const to3 = (fr, x, y) => add(add(fr.o, fr.x, x), fr.y, y);
+
+// ---------------------------------------------------------------- topology helpers
+function circumcenter(A, B, C) {
+  const ab = sub(B, A), ac = sub(C, A); const nn = cross(ab, ac); const d2 = 2 * dot(nn, nn); if (d2 < 1e-12) return null;
+  const t = add(cross(nn, ab).map((x) => x * dot(ac, ac)), cross(ac, nn), dot(ab, ab));
+  return add(A, t.map((x) => x / d2));
+}
+function edgeInfo(e) {
+  const type = e.geomType; const a = T(e.startPoint), b = T(e.endPoint);
+  const info = { type: type === 'LINE' ? 'LINE' : type === 'CIRCLE' ? 'CIRCLE' : 'CURVE', a, b, mid: T(e.pointAt(0.5)), dir: null };
+  if (info.type === 'LINE') info.dir = norm(sub(b, a));
+  if (info.type === 'CIRCLE') {
+    const p0 = T(e.pointAt(0)), p1 = T(e.pointAt(0.33)), p2 = T(e.pointAt(0.66)); const c = circumcenter(p0, p1, p2);
+    if (c) { info.center = c; info.r = len(sub(p0, c)); info.dir = norm(cross(sub(p1, p0), sub(p2, p0))); if (len(sub(a, b)) < 1e-6) info.mid = c; }
+  }
+  return info;
+}
+function faceInfo(f) { let normal = null; if (f.geomType === 'PLANE') normal = norm(T(f.normalAt())); return { normal, center: T(f.center) }; }
+// Faces, edges and which faces each edge joins (seams of round faces only touch one face and are hidden)
+function topology(shape) {
+  if (shape.__topo) return shape.__topo;
+  const faces = shape.faces, edges = shape.edges;
+  const eIdx = new Map(); edges.forEach((e, i) => { const h = e.hashCode; if (!eIdx.has(h)) eIdx.set(h, i); });
+  const adj = edges.map(() => []);
+  faces.forEach((f, fi) => { for (const e of f.edges) { const i = eIdx.get(e.hashCode); if (i != null && !adj[i].includes(fi)) adj[i].push(fi); } });
+  const finfo = faces.map(faceInfo);
+  const einfo = edges.map((e, i) => {
+    const fs = adj[i]; let tangent = fs.length < 2;
+    // smooth joins (e.g. a fillet meeting a flat face) aren't drawn, like on paper
+    if (!tangent && fs.length === 2) { try { const m = e.pointAt(0.5); const n1 = faces[fs[0]].normalAt(m), n2 = faces[fs[1]].normalAt(m); tangent = Math.abs(dot(norm(T(n1)), norm(T(n2)))) > 0.9995; } catch { /* keep */ } }
+    return { ...edgeInfo(e), faces: fs.length === 1 ? [fs[0], fs[0]] : fs.slice(0, 2), tangent };
+  });
+  shape.__topo = { faces, edges, finfo, einfo, eIdx };
+  return shape.__topo;
+}
+const boundsOf = (s) => s.boundingBox.bounds;
 
 // ---------------------------------------------------------------- 2D profiles
-function rounded(cs, r) {
-  if (!(r > 0)) return cs;
-  const q = segsFor(r);
-  return T(T(T(cs.offset(r, 'Round', 2, q)).offset(-2 * r, 'Round', 2, q)).offset(r, 'Round', 2, q));
-}
-function profile(sk, cornerR) {
-  const { CrossSection } = W;
-  const regions = extractRegions(sk);
+function profileDrawing(sketch) {
+  const regions = extractRegions(sketch);
   if (!regions.length) throw new Error('The sketch has no closed shape. Make sure the lines connect into a loop.');
-  const toCS = (f) => (f.kind === 'circle' ? T(T(CrossSection.circle(f.r, segsFor(f.r))).translate([f.c[0], f.c[1]])) : T(new CrossSection([f.pts.map((p) => [p[0], p[1]])], 'NonZero')));
-  const maxDepth = Math.max(...regions.map((f) => f.depth));
-  let cs = null;
-  for (let d = 0; d <= maxDepth; d++) for (const f of regions.filter((g) => g.depth === d)) {
-    const c = toCS(f); cs = d % 2 === 0 ? (cs ? T(cs.add(c)) : c) : cs ? T(cs.subtract(c)) : cs;
-  }
-  return rounded(cs, cornerR);
+  const toDrawing = (f) => {
+    if (f.kind === 'circle') return r.drawCircle(f.r).translate(f.c[0], f.c[1]);
+    let pen = r.draw(f.pts[0]); for (let i = 1; i < f.pts.length; i++) pen = pen.lineTo(f.pts[i]); return pen.close();
+  };
+  const maxDepth = Math.max(...regions.map((f) => f.depth)); let dr = null;
+  for (let d = 0; d <= maxDepth; d++) for (const f of regions.filter((g) => g.depth === d)) { const x = toDrawing(f); dr = d % 2 === 0 ? (dr ? dr.fuse(x) : x) : dr ? dr.cut(x) : dr; }
+  return dr;
 }
-// taper: size of the far end as a fraction (1 = straight walls, 0 = a point), scaled around the profile's centre
-function taperedUp(cs, h, taper) {
-  if (Math.abs(taper - 1) < 1e-9) return T(cs.extrude(h));
-  const b = cs.bounds(); const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
-  return T(T(T(cs.translate([-c[0], -c[1]])).extrude(h, 0, 0, [taper, taper])).translate([c[0], c[1], 0]));
-}
-function extrudeCS(cs, frame, shift, dist, taper = 1, symmetric = false) {
-  let m;
-  if (symmetric && Math.abs(taper - 1) > 1e-9) { const half = taperedUp(cs, dist / 2, taper); m = T(half.add(T(half.mirror([0, 0, 1])))); }
-  else if (symmetric) m = T(T(cs.extrude(dist)).translate([0, 0, -dist / 2]));
-  else { m = taperedUp(cs, Math.abs(dist), taper); if (dist < 0) m = T(m.mirror([0, 0, 1])); m = T(m.translate([0, 0, shift])); }
-  return T(m.transform(mat(frame)));
+function sketchFaces(sk) { return sk.sketches ? sk.sketches.map((s) => s.face()) : [sk.face()]; }
+// Round the edges that run along an extrusion (its sides), leaving the two end faces sharp
+function roundSides(solid, rad, startO, n, dist) {
+  if (!(rad > 0)) return solid;
+  const tp = topology(solid); const keep = new Set();
+  const onCap = (x) => Math.abs(x) < 1e-5 || Math.abs(x - dist) < 1e-5;
+  tp.einfo.forEach((e, i) => {
+    if (e.tangent) return; const da = dot(sub(e.a, startO), n), db = dot(sub(e.b, startO), n), dm = dot(sub(e.mid, startO), n);
+    if (onCap(da) && onCap(db) && onCap(dm)) return; keep.add(tp.edges[i].hashCode);
+  });
+  if (!keep.size) return solid;
+  try { return solid.fillet((e) => (keep.has(e.hashCode) ? rad : null)); }
+  catch { throw new Error('Round corners: that radius is too big for this shape. Try a smaller one.'); }
 }
 
 // ---------------------------------------------------------------- face sketch helpers
-function faceSketchRefs(topo, g, fr) {
+function faceSketchRefs(face, fr) {
   const to2 = (p) => { const d = sub(p, fr.o); return [dot(d, fr.x), dot(d, fr.y)]; };
   const pts = []; const outline = [];
-  const addPt = (p) => { const q = to2(p); if (!pts.some((r) => Math.hypot(r[0] - q[0], r[1] - q[1]) < 1e-4)) pts.push(q); };
-  for (const e of topo.edges) {
-    if (e.faces[0] !== g && e.faces[1] !== g) continue;
-    if (e.type === 'CIRCLE') addPt(e.center); else if (!e.closed) { addPt(e.a); addPt(e.b); }
-    for (let k = 1; k < e.pts.length; k++) outline.push(...to2(e.pts[k - 1]), ...to2(e.pts[k]));
+  const addPt = (p) => { const q = to2(p); if (!pts.some((s) => Math.hypot(s[0] - q[0], s[1] - q[1]) < 1e-4)) pts.push(q); };
+  for (const e of face.edges) {
+    const info = edgeInfo(e);
+    if (info.type === 'LINE') { addPt(info.a); addPt(info.b); outline.push(...to2(info.a), ...to2(info.b)); continue; }
+    if (info.type === 'CIRCLE' && info.center) addPt(info.center);
+    if (!(len(sub(info.a, info.b)) < 1e-6)) { addPt(info.a); addPt(info.b); }
+    let prev = to2(T(e.pointAt(0))); for (let i = 1; i <= 32; i++) { const q = to2(T(e.pointAt(i / 32))); outline.push(...prev, ...q); prev = q; }
   }
   return { pts, outline };
 }
@@ -79,7 +118,7 @@ function syncRefPoints(sk, pts) {
   pairs.sort((a, b) => a[0] - b[0]);
   const oi = new Set(), nj = new Set(); const assign = new Map();
   for (const [, i, j] of pairs) { if (oi.has(i) || nj.has(j)) continue; oi.add(i); nj.add(j); assign.set(j, old[i].id); }
-  const usedIds = new Set(); sk.constraints.forEach((c) => c.refs.forEach((r) => usedIds.add(r))); sk.lines.forEach((l) => { usedIds.add(l.p1); usedIds.add(l.p2); }); sk.circles.forEach((c) => usedIds.add(c.c));
+  const usedIds = new Set(); sk.constraints.forEach((c) => c.refs.forEach((x) => usedIds.add(x))); sk.lines.forEach((l) => { usedIds.add(l.p1); usedIds.add(l.p2); }); sk.circles.forEach((c) => usedIds.add(c.c));
   let n = 0; const taken = new Set([...sk.points.map((p) => p.id), ...assign.values()]);
   const fresh = () => { let id; do { id = 'r' + n++; } while (taken.has(id)); taken.add(id); return id; };
   const out = pts.map((q, j) => ({ id: assign.get(j) || fresh(), x: q[0], y: q[1], ref: true }));
@@ -88,161 +127,55 @@ function syncRefPoints(sk, pts) {
   return out;
 }
 
-// ---------------------------------------------------------------- shell
-const ROT_TO_Z = { // rotation (column-major Mat4) that maps the open direction onto +Z
-  top: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-  bottom: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1],
-  front: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1], // -Y → +Z
-  back: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1], //  +Y → +Z
-  left: [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1], //  -X → +Z
-  right: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1], // +X → +Z
+// ---------------------------------------------------------------- shell / edge finders
+function openFaceFinder(shape, which) {
+  const [[x0, y0, z0], [x1, y1, z1]] = boundsOf(shape);
+  const map = { top: ['XY', [0, 0, z1]], bottom: ['XY', [0, 0, z0]], front: ['XZ', [0, y0, 0]], back: ['XZ', [0, y1, 0]], left: ['YZ', [x0, 0, 0]], right: ['YZ', [x1, 0, 0]] };
+  const one = (k) => (g) => g.inPlane(map[k][0], map[k][1]);
+  if (which === 'topbottom') return (f) => f.either([one('top'), one('bottom')]);
+  return (f) => one(map[which] ? which : 'top')(f);
+}
+function groupEdges(tp, bb, which) {
+  const near = (a, b) => Math.abs(a - b) < 1e-4;
+  return tp.einfo.map((e, k) => k).filter((k) => {
+    const e = tp.einfo[k]; if (e.tangent) return false;
+    if (which === 'vertical') return e.type === 'LINE' && Math.abs(e.dir[2]) > 0.9999;
+    if (which === 'top') return [e.a, e.b, e.mid].every((p) => near(p[2], bb[1][2]));
+    if (which === 'bottom') return [e.a, e.b, e.mid].every((p) => near(p[2], bb[0][2]));
+    return true;
+  });
+}
+// Shell: the normal OpenCascade offset first; if that fails (e.g. a small chamfer under a thicker wall), retry in intersection mode
+function shellSolid(sh, t, which) {
+  try { const out = sh.shell(t, openFaceFinder(sh, which)); if (r.measureVolume(out) > 1e-6) return out; } catch { /* retry below */ }
+  const oc = r.getOC(); const finder = openFaceFinder(sh, which)(new r.FaceFinder()); const faces = finder.find(sh);
+  if (!faces.length) throw new Error('There is no flat face on that side to leave open.');
+  const list = new oc.NCollection_List_TopoDS_Shape(); faces.forEach((f) => list.Append(f.wrapped));
+  const b = new oc.BRepOffsetAPI_MakeThickSolid();
+  try {
+    b.MakeThickSolidByJoin(sh.wrapped, list, -t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, true, false, oc.GeomAbs_JoinType.GeomAbs_Arc, false);
+    const out = r.cast(b.Shape()); if (!(r.measureVolume(out) > 1e-6)) throw new Error('empty'); return out;
+  } finally { list.delete(); b.delete(); }
+}
+const niceError = (e, f) => {
+  const m = String(e?.message || e);
+  const ours = /^(Pick|The |There|Body|Nothing|No |Round|Angle|Sizes|Wall|Must|Distance|Top size|A dimension|Can’t|\d+ of)/.test(m);
+  if (!ours) {
+    if (f.type === 'fillet') return 'Couldn’t round these edges. Try a smaller radius, or round before the shell.';
+    if (f.type === 'chamfer') return 'Couldn’t bevel these edges. Try a smaller distance.';
+    if (f.type === 'shell') return 'Couldn’t hollow this out. Try a thinner wall, or do round edges after the shell.';
+    if (f.type === 'revolve') return 'Couldn’t revolve this sketch. Check it doesn’t cross the axis.';
+  }
+  return m.length > 180 ? m.slice(0, 180) + '…' : m;
 };
-const transpose3 = (m) => [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1];
-
-function isPrismZ(man) {
-  const m = man.getMesh(); const P = m.vertProperties, np = m.numProp, Tv = m.triVerts;
-  for (let t = 0; t < Tv.length; t += 3) {
-    const a = Tv[t] * np, b = Tv[t + 1] * np, c = Tv[t + 2] * np;
-    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz); if (l < 1e-12) continue;
-    const z = Math.abs(nz / l); if (z > 1e-6 && z < 1 - 1e-9) return false;
-  }
-  return true;
-}
-// Erosion of a Z-prismatic solid: sideways by t with round joins, up/down exactly t. All in 2D, so it is fast.
-function erodeZ(man, t) {
-  const { Manifold } = W;
-  const m = man.getMesh(); const P = m.vertProperties, np = m.numProp;
-  const zs = []; for (let i = 2; i < P.length; i += np) zs.push(P[i]);
-  const levels = [...new Set(zs.map((z) => Math.round(z * 1e6) / 1e6))].sort((a, b) => a - b);
-  const bands = [];
-  for (let i = 0; i + 1 < levels.length; i++) {
-    const z0 = levels[i], z1 = levels[i + 1]; if (z1 - z0 < 1e-7) continue;
-    const sec = T(man.slice((z0 + z1) / 2)); bands.push({ z0, z1, off: T(sec.offset(-t, 'Round', 2, 64)) });
-  }
-  if (!bands.length) return null;
-  const zmin = levels[0], zmax = levels[levels.length - 1];
-  const cuts = new Set([zmin + t, zmax - t]);
-  for (const b of bands) for (const z of [b.z0 - t, b.z0 + t, b.z1 - t, b.z1 + t]) if (z > zmin + t + 1e-9 && z < zmax - t - 1e-9) cuts.add(Math.round(z * 1e6) / 1e6);
-  const L = [...cuts].sort((a, b) => a - b); const parts = [];
-  for (let i = 0; i + 1 < L.length; i++) {
-    const a = L[i], b = L[i + 1]; if (b - a < 1e-7) continue; const mid = (a + b) / 2;
-    const over = bands.filter((bd) => bd.z1 > mid - t + 1e-9 && bd.z0 < mid + t - 1e-9);
-    if (!over.length) continue;
-    let cs = over[0].off; for (const bd of over.slice(1)) cs = T(cs.intersect(bd.off));
-    if (cs.isEmpty()) continue;
-    parts.push(T(T(cs.extrude(b - a)).translate([0, 0, a])));
-  }
-  if (!parts.length) return null;
-  return T(Manifold.union(parts));
-}
-function shellSolid(man, t, open) {
-  const { Manifold } = W;
-  const both = open === 'topbottom'; if (both) open = 'top';
-  const R = ROT_TO_Z[open] || ROT_TO_Z.top; const Rinv = transpose3(R);
-  const s = T(man.transform(R));
-  const inner = isPrismZ(s) ? erodeZ(s, t) : T(s.minkowskiDifference(T(Manifold.cube([2 * t, 2 * t, 2 * t], true))));
-  if (!inner || inner.isEmpty()) throw new Error('The wall is too thick for this part: nothing is left inside.');
-  const ib = inner.boundingBox(); const top = ib.max[2];
-  const sec = T(inner.slice(top - 1e-3));
-  let cavity = T(inner.add(T(T(sec.extrude(1e4)).translate([0, 0, top - 1e-3]))));
-  if (both) { const bot = ib.min[2]; const secB = T(inner.slice(bot + 1e-3)); cavity = T(cavity.add(T(T(secB.extrude(1e4)).translate([0, 0, bot + 1e-3 - 1e4])))); } // open at both ends: a tube
-  return T(T(s.subtract(cavity)).transform(Rinv));
-}
-
-// ---------------------------------------------------------------- chamfer
-const ccw = (pts) => { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; } return a < 0 ? [...pts].reverse() : pts; };
-function intoFace(topo, g, seg) {
-  // direction from the edge into face g, using the triangle of g that touches this mesh segment
-  const [u, v, t1, t2] = seg; const t = topo.triGroup[t1] === g ? t1 : t2;
-  let w = null; for (let k = 0; k < 3; k++) { const vi = topo.V(t, k); if (vi !== u && vi !== v) w = topo.pos(vi); }
-  const p = topo.pos(u), q = topo.pos(v); const d = norm(sub(q, p));
-  const pw = sub(w, p); return norm(sub(pw, d.map((x) => x * dot(pw, d))));
-}
-// One clean, mitered triangular tube along a chain of mesh edges (rounded outlines, arcs).
-function sweepWedge(topo, e, d) {
-  const { Manifold, Mesh } = W;
-  const [g1, g2] = e.faces; const ids = e.ids; const pts = e.pts;
-  const segMap = new Map(e.segs.map((sg) => [Math.min(sg[0], sg[1]) + ',' + Math.max(sg[0], sg[1]), sg]));
-  const S = []; let cv = 0;
-  for (let k = 1; k < pts.length; k++) {
-    const sg = segMap.get(Math.min(ids[k - 1], ids[k]) + ',' + Math.max(ids[k - 1], ids[k])); if (!sg) return null;
-    const w1 = intoFace(topo, g1, sg), w2 = intoFace(topo, g2, sg); const so = norm(add(w1, w2));
-    const n2 = topo.tn[topo.triGroup[sg[2]] === g2 ? sg[2] : sg[3]]; if (dot(w1, n2) < 0) cv++; else cv--;
-    S.push({ w1, w2, so, dir: norm(sub(pts[k], pts[k - 1])) });
-  }
-  const closed = e.closed; const n = closed ? pts.length - 1 : pts.length;
-  const miter = (a, b) => { const c = 1 + dot(a, b); return c < 0.2 ? a : add(a, b).map((x) => x / c); };
-  const ring = [];
-  for (let i = 0; i < n; i++) {
-    const sin = closed ? S[(i - 1 + S.length) % S.length] : S[Math.max(0, i - 1)], sout = closed ? S[i % S.length] : S[Math.min(S.length - 1, i)];
-    let p = pts[i];
-    if (!closed && i === 0) p = sub(p, sout.dir.map((x) => x * 0.01)); if (!closed && i === n - 1) p = add(p, sin.dir, 0.01);
-    ring.push(add(p, miter(sin.w1, sout.w1), d), add(p, miter(sin.w2, sout.w2), d), add(p, miter(sin.so, sout.so), -d));
-  }
-  const tri = [];
-  const segN = closed ? n : n - 1;
-  for (let i = 0; i < segN; i++) {
-    const a = i * 3, b = ((i + 1) % n) * 3;
-    for (let k = 0; k < 3; k++) { const k2 = (k + 1) % 3; tri.push(a + k, b + k, b + k2, a + k, b + k2, a + k2); }
-  }
-  if (!closed) tri.push(0, 1, 2, (n - 1) * 3, (n - 1) * 3 + 2, (n - 1) * 3 + 1); // caps wind opposite to the side walls they close
-  const vp = Float32Array.from(ring.flat()); let tv = Uint32Array.from(tri);
-  // orient outward (positive volume)
-  let vol = 0; for (let t = 0; t < tv.length; t += 3) { const A = ring[tv[t]], B = ring[tv[t + 1]], C = ring[tv[t + 2]]; vol += dot(A, cross(B, C)); }
-  if (vol < 0) for (let t = 0; t < tv.length; t += 3) { const x = tv[t + 1]; tv[t + 1] = tv[t + 2]; tv[t + 2] = x; }
-  try { const man = T(new Manifold(T(new Mesh({ numProp: 3, vertProperties: vp, triVerts: tv })))); if (man.isEmpty()) return null; return { man, convex: cv >= 0 }; }
-  catch { return null; }
-}
-function chamferSolid(man, d, edgeIdx, topo) {
-  const { CrossSection, Manifold } = W;
-  const cuts = [], adds = []; let skipped = 0;
-  for (const i of edgeIdx) {
-    const e = topo.edges[i]; const [g1, g2] = e.faces; const seg = e.segs[0];
-    const u1 = intoFace(topo, g1, seg), u2 = intoFace(topo, g2, seg);
-    const n2 = topo.tn[topo.triGroup[seg[2]] === g2 ? seg[2] : seg[3]];
-    const convex = dot(u1, n2) < 0;
-    if (e.type === 'LINE') {
-      const dir = e.dir; const e1 = u1; const e2 = cross(dir, e1);
-      const P1 = [d, 0], P2 = [dot(u2, e1) * d, dot(u2, e2) * d];
-      const so = norm(add(u1, u2)); const Eo = [-dot(so, e1) * d, -dot(so, e2) * d];
-      const eps = 0.01; const L = e.length + 2 * eps;
-      const fr = { x: e1, y: e2, n: dir, o: sub(e.a, dir.map((x) => x * eps)) };
-      const cs = T(new CrossSection([ccw([P1, P2, Eo])], 'NonZero'));
-      (convex ? cuts : adds).push(T(T(cs.extrude(L)).transform(mat(fr))));
-    } else if (e.type === 'CIRCLE') {
-      const a = e.axis; const rv = sub(e.pts[0], e.center); const rhat = norm(sub(rv, a.map((x) => x * dot(rv, a))));
-      const tdir = cross(a, rhat);
-      const proj = (u) => norm(sub(u, tdir.map((x) => x * dot(u, tdir))));
-      const v1 = proj(u1), v2 = proj(u2); const so = norm(add(v1, v2));
-      const P1 = [e.r + dot(v1, rhat) * d, dot(v1, a) * d], P2 = [e.r + dot(v2, rhat) * d, dot(v2, a) * d];
-      const Eo = [e.r - dot(so, rhat) * d, -dot(so, a) * d];
-      if ([P1, P2, Eo].some((p) => p[0] <= 0)) { skipped++; continue; }
-      const cs = T(new CrossSection([ccw([P1, P2, Eo])], 'NonZero'));
-      const ring = T(cs.revolve(e.pts.length - 1));
-      (convex ? cuts : adds).push(T(ring.transform(mat({ x: rhat, y: tdir, n: a, o: e.center }))));
-    } else {
-      const sw = sweepWedge(topo, e, d);
-      if (sw) (sw.convex ? cuts : adds).push(sw.man); else skipped++;
-    }
-  }
-  let out = man;
-  if (adds.length) out = T(out.add(T(Manifold.union(adds))));
-  if (cuts.length) out = T(out.subtract(T(Manifold.union(cuts))));
-  return { out, skipped };
-}
 
 // ---------------------------------------------------------------- build
-const topoCache = new WeakMap();
-const topoOf = (man) => { let t = topoCache.get(man); if (!t) { t = analyze(man.getMesh()); topoCache.set(man, t); } return t; };
-const boundsOf = (man) => { const b = man.boundingBox(); return [[...b.min], [...b.max]]; };
-const niceError = (e) => { const m = String(e?.message || e); return m.length > 180 ? m.slice(0, 180) + '…' : m; };
-
 export function build(doc) {
-  const { CrossSection } = W;
-  const prevArena = arena; arena = [];
   const { scope, errors: paramErrors } = evalParams(doc.params || []);
   const v = (expr, label) => { try { return evaluate(expr, scope); } catch (e) { throw new Error(`${label}: ${e.message}`); } };
+  if (doc.quality === 'fine') quality = { tolerance: 0.01, angularTolerance: 0.06 };
+  else if (doc.quality === 'draft') quality = { tolerance: 0.1, angularTolerance: 0.35 };
+  else quality = { tolerance: 0.03, angularTolerance: 0.15 };
   const bodies = []; const results = []; const sketches = {}; let bodyCounter = 0;
   const targetBody = (f) => {
     if (!bodies.length) throw new Error('There is no solid yet. Start with an extrude, box or cylinder.');
@@ -250,15 +183,13 @@ export function build(doc) {
     if (i < 0) throw new Error(`Body “${f.body}” doesn’t exist (anymore).`);
     return i;
   };
-  // returns the names of the bodies this step changed (for greying out steps of hidden parts)
-  const overlaps = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); return [0, 1, 2].every((k) => A.min[k] <= B.max[k] + 1e-6 && B.min[k] <= A.max[k] + 1e-6); };
+  const overlaps = (a, b) => { const A = boundsOf(a), B = boundsOf(b); return [0, 1, 2].every((k) => A[0][k] <= B[1][k] + 1e-6 && B[0][k] <= A[1][k] + 1e-6); };
   const addSolid = (f, solid) => {
     const mode = f.mode || 'add';
     if (mode === 'new' || (!bodies.length && mode === 'add')) { bodies.push({ name: `Body ${++bodyCounter}`, label: (f.name || '').trim() || `Body ${bodyCounter}`, shape: solid }); return [bodies[bodies.length - 1].name]; }
-    if (mode === 'add') { const i = targetBody(f); bodies[i].shape = T(bodies[i].shape.add(solid)); return [bodies[i].name]; }
+    if (mode === 'add') { const i = targetBody(f); bodies[i].shape = bodies[i].shape.fuse(solid); return [bodies[i].name]; }
     if (!bodies.length) throw new Error('Nothing to cut from yet.');
-    const hit = [];
-    for (const b of bodies) if (overlaps(b.shape, solid)) { b.shape = T(b.shape.subtract(solid)); hit.push(b.name); }
+    const hit = []; for (const b of bodies) if (overlaps(b.shape, solid)) { b.shape = b.shape.cut(solid); hit.push(b.name); }
     return hit;
   };
   const stopAt = doc.rollback ?? Infinity;
@@ -274,14 +205,14 @@ export function build(doc) {
           const ref = f.face; if (!ref) throw new Error('Pick a face for this sketch.');
           const bi = bodies.findIndex((b) => b.name === ref.body);
           if (bi < 0) throw new Error(`The body this sketch sits on (${ref.body}) isn’t there at this point.`);
-          const topo = topoOf(bodies[bi].shape); const idx = matchFace(ref, topo.faceInfo, boundsOf(bodies[bi].shape));
+          const tp = topology(bodies[bi].shape); const idx = matchFace(ref, tp.finfo, boundsOf(bodies[bi].shape));
           if (idx < 0) throw new Error('Can’t find the face this sketch was on any more. Select the sketch and pick a face again.');
-          const fc = topo.faceInfo[idx]; frame = frameFromFace(fc.center, fc.normal);
-          faceRef = { body: ref.body, ...makeFaceRef(fc, boundsOf(bodies[bi].shape)), frame }; // remember where the face is now, so further changes are followed too
-          const fr = faceSketchRefs(topo, idx, frame); refPts = syncRefPoints(sk, fr.pts); outline = fr.outline;
+          const fc = tp.finfo[idx]; frame = frameFromFace(fc.center, fc.normal);
+          faceRef = { body: ref.body, ...makeFaceRef(fc, boundsOf(bodies[bi].shape)), frame };
+          const fr = faceSketchRefs(tp.faces[idx], frame); refPts = syncRefPoints(sk, fr.pts); outline = fr.outline;
         } else frame = { ...NAMED[f.plane || 'XY'] };
         frame = { ...frame, o: add(frame.o, frame.n, v(f.offset || 0, 'Offset')) };
-        { const sx = v(f.shiftX || 0, 'Shift X'), sy = v(f.shiftY || 0, 'Shift Y'); if (sx || sy) frame = { ...frame, o: add(add(frame.o, frame.x, sx), frame.y, sy) }; } // move the whole sketch, constraints untouched
+        { const sx = v(f.shiftX || 0, 'Shift X'), sy = v(f.shiftY || 0, 'Shift Y'); if (sx || sy) frame = { ...frame, o: add(add(frame.o, frame.x, sx), frame.y, sy) }; }
         const st = solveSketch(sk, scope);
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);
@@ -293,15 +224,25 @@ export function build(doc) {
         const d = f.throughAll ? 1000 : v(f.distance, 'Distance');
         if (d <= 0) throw new Error('Distance must be more than 0');
         const cr = f.corner ? v(f.corner, 'Round corners') : 0; if (cr < 0) throw new Error('Round corners can’t be negative');
-        const cs = profile(s.sk, cr);
-        if (cs.isEmpty()) throw new Error('The shape disappeared: the corner radius is too big for it.');
         let taper = 1;
         if (!f.throughAll && f.taper != null && String(f.taper).trim() !== '') { taper = v(f.taper, 'Top size') / 100; if (taper < 0) throw new Error('Top size can’t be negative'); if (taper > 10) throw new Error('Top size is too big (max 1000%)'); }
-        const sym = f.direction === 'symmetric' || f.throughAll;
-        const hit = addSolid(f, extrudeCS(cs, s.frame, 0, sym ? d : f.direction === 'reverse' ? -d : d, taper, sym));
-        results.push({ id: f.id, state: 'ok', bodies: hit });
+        const fr = s.frame; let dr = profileDrawing(s.sk);
+        const tapered = Math.abs(taper - 1) > 1e-9;
+        // a taper scales around the middle of the shape: move that middle onto the plane origin first
+        let c2 = [0, 0]; if (tapered) { const bb = dr.boundingBox.bounds; c2 = [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2]; dr = dr.translate(-c2[0], -c2[1]); }
+        const sym = f.direction === 'symmetric' || f.throughAll; const rev = f.direction === 'reverse';
+        const piece = (startShift, dist, factor) => {
+          const o = add(to3(fr, c2[0], c2[1]), fr.n, startShift);
+          const opts = Math.abs(factor - 1) > 1e-9 ? { extrusionProfile: { profile: 'linear', endFactor: Math.max(factor, 1e-3) } } : undefined;
+          const sol = dr.sketchOnPlane(plane(fr, o)).extrude(dist, opts);
+          return roundSides(sol, cr, o, dist >= 0 ? fr.n : fr.n.map((x) => -x), Math.abs(dist));
+        };
+        let solid;
+        if (sym && tapered) solid = piece(-d / 2, d, taper); // symmetric + taper: grows from one end to the other
+        else if (sym) solid = piece(-d / 2, d, 1);
+        else solid = piece(0, rev ? -d : d, taper);
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'revolve') {
-        // spin a closed sketch around an axis in its plane: the sketch's vertical or horizontal axis, or one of its lines
         const s = sketches[f.sketchId];
         if (!s) throw new Error('Pick a sketch to revolve (it must come before this step and work).');
         const ang = v(f.angle ?? 360, 'Angle'); if (!(Math.abs(ang) > 0.01) || Math.abs(ang) > 360) throw new Error('Angle must be between 0 and 360°');
@@ -309,22 +250,20 @@ export function build(doc) {
         if (f.axis === 'x') D = [1, 0];
         else if (f.axis && f.axis !== 'y') {
           const l = s.sk.lines.find((x) => x.id === f.axis); if (!l) throw new Error('The axis line isn’t in the sketch any more. Pick another axis.');
-          const a2 = s.sk.points.find((p) => p.id === l.p1), b2 = s.sk.points.find((p) => p.id === l.p2);
-          const L = Math.hypot(b2.x - a2.x, b2.y - a2.y); if (L < 1e-9) throw new Error('The axis line has no length.');
-          P = [a2.x, a2.y]; D = [(b2.x - a2.x) / L, (b2.y - a2.y) / L]; axisLine = l.id;
+          const a2 = s.sk.points.find((p) => p.id === l.p1), b2 = s.sk.points.find((p) => p.id === l.p2); const L = Math.hypot(b2.x - a2.x, b2.y - a2.y);
+          if (L < 1e-9) throw new Error('The axis line has no length.'); P = [a2.x, a2.y]; D = [(b2.x - a2.x) / L, (b2.y - a2.y) / L]; axisLine = l;
         }
-        // the axis line itself must not become part of the shape when it is a construction line; a normal line may form an edge of it
-        const sk2 = axisLine ? { ...s.sk, lines: s.sk.lines.filter((l) => l.id !== axisLine || !l.construction) } : s.sk;
-        let cs = profile(sk2, 0);
-        const theta = (Math.atan2(D[1], D[0]) * 180) / Math.PI - 90; // turn the axis onto the 2D Y axis
-        cs = T(T(cs.translate([-P[0], -P[1]])).rotate(-theta));
-        const bb = cs.bounds();
-        if (bb.min[0] < -1e-6 && bb.max[0] > 1e-6) throw new Error('The shape crosses the axis. Keep it on one side of the axis (it may touch it).');
-        let R = [D[1], -D[0]];
-        if (bb.max[0] <= 1e-6) { cs = T(cs.mirror([1, 0])); R = [-R[0], -R[1]]; } // shape on the other side: flip
-        const fr = s.frame; const to3 = (q) => [0, 1, 2].map((k) => fr.x[k] * q[0] + fr.y[k] * q[1]);
-        const X = to3(R), Z = to3(D), Y = cross(Z, X); const O = add(fr.o, to3(P));
-        const solid = T(T(cs.revolve(segsFor(Math.max(Math.abs(bb.min[0]), Math.abs(bb.max[0]))), ang)).transform([...X, 0, ...Y, 0, ...Z, 0, ...O, 1]));
+        const sk2 = axisLine?.construction ? { ...s.sk, lines: s.sk.lines.filter((l) => l.id !== axisLine.id) } : s.sk;
+        const regions = extractRegions(sk2); const R = [D[1], -D[0]]; const sd = [];
+        for (const g of regions) {
+          if (g.kind === 'circle') { const m = (g.c[0] - P[0]) * R[0] + (g.c[1] - P[1]) * R[1]; sd.push(m - g.r, m + g.r); }
+          else for (const q of g.pts) sd.push((q[0] - P[0]) * R[0] + (q[1] - P[1]) * R[1]);
+        }
+        if (Math.min(...sd) < -1e-6 && Math.max(...sd) > 1e-6) throw new Error('The shape crosses the axis. Keep it on one side of the axis (it may touch it).');
+        const dr = profileDrawing(sk2);
+        const fr = s.frame; const O = to3(fr, P[0], P[1]); const Dir = norm([0, 1, 2].map((k) => fr.x[k] * D[0] + fr.y[k] * D[1]));
+        let solid = null;
+        for (const face of sketchFaces(dr.sketchOnPlane(plane(fr)))) { const part = r.revolution(face, O, Dir, ang); solid = solid ? solid.fuse(part) : part; }
         results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'box') {
         const sx = v(f.sx, 'Width'), sy = v(f.sy, 'Depth'), sz = v(f.sz, 'Height');
@@ -333,90 +272,90 @@ export function build(doc) {
         const ox = f.centered ? x - sx / 2 : x, oy = f.centered ? y - sy / 2 : y;
         const cr = f.corner ? v(f.corner, 'Round corners') : 0;
         if (cr > 0 && cr * 2 >= Math.min(sx, sy) - 1e-9) throw new Error('Round corners must be less than half the width and depth.');
-        const cs = rounded(T(CrossSection.square([sx, sy])), cr);
-        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, T(T(cs.extrude(sz)).translate([ox, oy, z]))) });
+        let solid = r.makeBox([ox, oy, z], [ox + sx, oy + sy, z + sz]);
+        solid = roundSides(solid, cr, [0, 0, z], [0, 0, 1], sz);
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'cylinder') {
         const dia = v(f.d, 'Diameter'), h = v(f.h, 'Height');
         if (dia <= 0 || h <= 0) throw new Error('Sizes must be more than 0');
-        const solid = T(T(T(CrossSection.circle(dia / 2, segsFor(dia / 2))).extrude(h)).translate([v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')]));
+        const solid = r.makeCylinder(dia / 2, h, [v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')], [0, 0, 1]);
         results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'shell') {
         const i = targetBody(f); const t = v(f.thickness, 'Wall');
         if (t <= 0) throw new Error('Wall must be more than 0');
         bodies[i].shape = shellSolid(bodies[i].shape, t, f.open || 'top');
         results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name] });
-      } else if (f.type === 'chamfer') {
-        const i = targetBody(f); const dd = v(f.radius, 'Distance');
+      } else if (f.type === 'fillet' || f.type === 'chamfer') {
+        const i = targetBody(f); const dd = v(f.radius, f.type === 'fillet' ? 'Radius' : 'Distance');
         if (dd <= 0) throw new Error('Must be more than 0');
-        const sh = bodies[i].shape; const topo = topoOf(sh); const bb = boundsOf(sh);
-        let idx;
+        const sh = bodies[i].shape; const tp = topology(sh); const bb = boundsOf(sh);
+        let idx, newPicks;
         if (f.edges === 'pick') {
           const picks = f.picks || []; if (!picks.length) throw new Error('No edges picked yet. Click “Pick edges in 3D”, then click edges.');
-          idx = matchEdges(picks, topo.edges.map(edgePublicInfo), bb);
+          idx = matchEdges(picks, tp.einfo, bb);
           const lost = idx.filter((x) => x < 0).length;
           if (lost) throw new Error(`${lost} of the picked edges can’t be found after the change. Pick them again.`);
-          var newPicks = idx.map((k) => makeEdgeRef(edgePublicInfo(topo.edges[k]), bb));
-        } else {
-          const near = (a, b) => Math.abs(a - b) < 1e-4;
-          idx = topo.edges.map((e, k) => k).filter((k) => {
-            const e = topo.edges[k]; if (e.tangent) return false;
-            if (f.edges === 'vertical') return e.type === 'LINE' && Math.abs(e.dir[2]) > 0.9999;
-            if (f.edges === 'top') return e.pts.every((p) => near(p[2], bb[1][2]));
-            if (f.edges === 'bottom') return e.pts.every((p) => near(p[2], bb[0][2]));
-            return true;
-          });
-        }
-        const { out, skipped } = chamferSolid(sh, dd, idx, topo);
-        if (out.isEmpty()) throw new Error('The chamfer removed everything. Try a smaller distance.');
-        bodies[i].shape = out;
-        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], picks: f.edges === 'pick' ? newPicks : undefined, note: skipped ? `${skipped} curved edge(s) skipped: chamfers work on straight edges and round hole/post edges.` : null });
-      } else if (f.type === 'fillet') {
-        throw new Error('3D fillets aren’t available. Use “Round corners” on the Extrude or Box instead, or a Chamfer.');
+          newPicks = idx.map((k) => makeEdgeRef(tp.einfo[k], bb));
+        } else idx = groupEdges(tp, bb, f.edges || 'vertical');
+        if (!idx.length) throw new Error('No edges match this choice.');
+        const hs = new Set(idx.map((k) => tp.edges[k].hashCode)); const fn = (e) => (hs.has(e.hashCode) ? dd : null);
+        bodies[i].shape = f.type === 'fillet' ? sh.fillet(fn) : sh.chamfer(fn);
+        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], picks: f.edges === 'pick' ? newPicks : undefined });
       } else results.push({ id: f.id, state: 'ok' });
     } catch (e) {
-      results.push({ id: f.id, state: 'error', error: niceError(e) });
+      results.push({ id: f.id, state: 'error', error: niceError(e, f) });
     }
   }
-  const meshes = bodies.map((b) => {
-    const topo = topoOf(b.shape); const dm = displayMesh(topo); const el = edgeLines(topo);
-    return { name: b.name, label: b.label, ...dm, ...el, bounds: boundsOf(b.shape), volume: b.shape.volume(), faceInfo: topo.faceInfo, edgeInfo: topo.edges.map(edgePublicInfo) };
-  });
-  // free WASM memory of everything except the final bodies
-  const keep = new Set(bodies.map((b) => b.shape));
-  for (const x of prevArena) { try { x.delete(); } catch { /* already freed */ } }
-  arena = arena.filter((x) => { if (keep.has(x)) return true; try { x.delete(); } catch { /* */ } return false; });
   lastBodies = bodies;
+  const meshes = bodies.map((b) => meshBody(b));
   return { results, meshes, paramErrors, scope };
 }
 
-// Cross-section: the cut face of every part at a plane across X, Y or Z
-const AXIS_ROT = { x: ROT_TO_Z.right, y: ROT_TO_Z.back, z: ROT_TO_Z.top };
-export function section(axis, pos) {
-  const R = AXIS_ROT[axis]; const Rinv = transpose3(R);
-  const toWorld = (x, y, z) => [Rinv[0] * x + Rinv[4] * y + Rinv[8] * z, Rinv[1] * x + Rinv[5] * y + Rinv[9] * z, Rinv[2] * x + Rinv[6] * y + Rinv[10] * z];
-  const keep = []; const out = [];
-  for (const b of lastBodies) {
-    const s = b.shape.transform(R); const sec = s.slice(pos); keep.push(s, sec);
-    if (sec.isEmpty()) { out.push({ name: b.name, vertices: new Float32Array(0), triangles: new Uint32Array(0), lines: new Float32Array(0) }); continue; }
-    const slab = sec.extrude(0.0005); const m1 = slab.translate([0, 0, pos - 0.00025]); const m2 = m1.transform(Rinv); keep.push(slab, m1, m2);
-    const mesh = m2.getMesh(); const np = mesh.numProp; const P = mesh.vertProperties; const vtx = new Float32Array((P.length / np) * 3);
-    for (let i = 0, j = 0; i < P.length; i += np, j += 3) { vtx[j] = P[i]; vtx[j + 1] = P[i + 1]; vtx[j + 2] = P[i + 2]; }
-    const lines = [];
-    for (const poly of sec.toPolygons()) for (let k = 0; k < poly.length; k++) { const a = poly[k], c = poly[(k + 1) % poly.length]; lines.push(...toWorld(a[0], a[1], pos), ...toWorld(c[0], c[1], pos)); }
-    out.push({ name: b.name, vertices: vtx, triangles: Uint32Array.from(mesh.triVerts), lines: Float32Array.from(lines) });
+function meshBody(b) {
+  const tp = topology(b.shape);
+  const m = b.shape.mesh(quality);
+  const e = b.shape.meshEdges(quality);
+  const fIdx = new Map(); tp.faces.forEach((f, k) => { if (!fIdx.has(f.hashCode)) fIdx.set(f.hashCode, k); });
+  const faceGroups = Int32Array.from(m.faceGroups.flatMap((g) => [g.start, g.count, fIdx.get(g.faceId) ?? -1]));
+  // edge polylines → line segment pairs, minus seams and smooth joins
+  const lines = []; const groups = [];
+  for (const g of e.edgeGroups) {
+    const k = tp.eIdx.get(g.edgeId); if (k == null || tp.einfo[k].tangent) continue;
+    const start = lines.length / 3;
+    for (let q = g.start + 1; q < g.start + g.count; q++) lines.push(e.lines[(q - 1) * 3], e.lines[(q - 1) * 3 + 1], e.lines[(q - 1) * 3 + 2], e.lines[q * 3], e.lines[q * 3 + 1], e.lines[q * 3 + 2]);
+    groups.push(start, lines.length / 3 - start, k);
   }
-  for (const x of keep) { try { x.delete(); } catch { /* */ } }
+  let volume = 0; try { volume = r.measureVolume(b.shape); } catch { /* */ }
+  return { name: b.name, label: b.label, vertices: Float32Array.from(m.vertices), normals: Float32Array.from(m.normals), triangles: Uint32Array.from(m.triangles), lines: Float32Array.from(lines), faceGroups, edgeGroups: Int32Array.from(groups), bounds: boundsOf(b.shape), volume, faceInfo: tp.finfo, edgeInfo: tp.einfo.map((x) => ({ type: x.type, a: x.a, b: x.b, mid: x.mid, dir: x.dir, faces: x.faces, tangent: x.tangent })) };
+}
+
+// ---------------------------------------------------------------- section caps: the exact cut faces at a plane
+export function section(axis, pos) {
+  const k = { x: 0, y: 1, z: 2 }[axis]; const out = [];
+  for (const b of lastBodies) {
+    const bb = boundsOf(b.shape); const empty = { name: b.name, vertices: new Float32Array(0), triangles: new Uint32Array(0), lines: new Float32Array(0) };
+    if (pos <= bb[0][k] + 1e-6 || pos >= bb[1][k] - 1e-6) { out.push(empty); continue; }
+    const lo = bb[0].map((x) => x - 10), hi = bb[1].map((x) => x + 10); lo[k] = pos; // remove everything above the cut
+    let kept; try { kept = b.shape.cut(r.makeBox(lo, hi)); } catch { out.push(empty); continue; }
+    const tp = topology(kept); const capIdx = new Set();
+    tp.finfo.forEach((f, i) => { if (f.normal && Math.abs(Math.abs(f.normal[k]) - 1) < 1e-6 && Math.abs(f.center[k] - pos) < 1e-5) capIdx.add(i); });
+    if (!capIdx.size) { out.push(empty); continue; }
+    const m = kept.mesh(quality); const fIdx = new Map(tp.faces.map((f, i) => [f.hashCode, i]));
+    const tris = []; for (const g of m.faceGroups) if (capIdx.has(fIdx.get(g.faceId))) for (let q = g.start; q < g.start + g.count; q++) tris.push(m.triangles[q]);
+    const lines = [];
+    for (const i of capIdx) for (const ed of tp.faces[i].edges) { let prev = T(ed.pointAt(0)); const n = ed.geomType === 'LINE' ? 1 : 48; for (let s = 1; s <= n; s++) { const q = T(ed.pointAt(s / n)); lines.push(...prev, ...q); prev = q; } }
+    out.push({ name: b.name, vertices: Float32Array.from(m.vertices), triangles: Uint32Array.from(tris), lines: Float32Array.from(lines) });
+  }
   return out;
 }
 
 // Outline of one flat face as closed 2D loops (mm), seen from outside the part
 export function faceOutline(bodyName, g) {
   const b = lastBodies.find((x) => x.name === bodyName); if (!b) throw new Error('That part is gone.');
-  const topo = topoOf(b.shape); const fi = topo.faceInfo[g]; if (!fi?.normal) throw new Error('Pick a flat face.');
+  const tp = topology(b.shape); const fi = tp.finfo[g]; if (!fi?.normal) throw new Error('Pick a flat face.');
   const fr = frameFromFace(fi.center, fi.normal); const to2 = (p) => { const d = sub(p, fr.o); return [dot(d, fr.x), dot(d, fr.y)]; };
-  const pieces = topo.edges.filter((e) => e.faces[0] === g || e.faces[1] === g).map((e) => e.pts.map(to2));
-  const near = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 1e-4;
-  const loops = [];
+  const pieces = tp.faces[g].edges.map((e) => { const n = e.geomType === 'LINE' ? 1 : 64; return Array.from({ length: n + 1 }, (_, s) => to2(T(e.pointAt(s / n)))); });
+  const near = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 1e-4; const loops = [];
   while (pieces.length) {
     let L = pieces.shift();
     for (let guard = 0; guard < 10000 && !(L.length > 2 && near(L[0], L[L.length - 1])); guard++) {
@@ -429,30 +368,25 @@ export function faceOutline(bodyName, g) {
   return loops;
 }
 
-export function exportSTL(which = 'all') {
+export async function exportFile(format, which = 'all') {
   const bodies = which === 'all' ? lastBodies : lastBodies.filter((b) => b.name === which);
   if (!bodies.length) throw new Error('Nothing to export yet.');
-  let n = 0; const meshes = bodies.map((b) => { const m = b.shape.getMesh(); n += m.triVerts.length / 3; return m; });
-  const buf = new ArrayBuffer(84 + n * 50); const dv = new DataView(buf);
-  const head = 'Plato STL (mm)'; for (let i = 0; i < head.length; i++) dv.setUint8(i, head.charCodeAt(i));
-  dv.setUint32(80, n, true); let o = 84;
-  for (const m of meshes) {
-    const P = m.vertProperties, np = m.numProp, Tv = m.triVerts;
-    const at = (i) => [P[i * np], P[i * np + 1], P[i * np + 2]];
-    for (let t = 0; t < Tv.length; t += 3) {
-      const a = at(Tv[t]), b = at(Tv[t + 1]), c = at(Tv[t + 2]);
-      const nn = norm(cross(sub(b, a), sub(c, a)));
-      for (const vv of [nn, a, b, c]) for (const x of vv) { dv.setFloat32(o, x, true); o += 4; }
-      dv.setUint16(o, 0, true); o += 2;
-    }
+  if (format === 'step') {
+    const blob = r.exportSTEP(bodies.map((b) => ({ shape: b.shape, name: b.label || b.name })));
+    return await blob.arrayBuffer();
   }
-  return buf;
+  // export is finer than the screen; the smoothness setting scales both
+  const fine = { tolerance: quality.tolerance / 3, angularTolerance: quality.angularTolerance / 1.5 };
+  const shape = bodies.length === 1 ? bodies[0].shape : r.makeCompound(bodies.map((b) => b.shape));
+  return await shape.blobSTL({ ...fine, binary: true }).arrayBuffer();
 }
 
+let ready = null;
 if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof self.postMessage === 'function') self.onmessage = async (ev) => {
   const msg = ev.data;
   try {
-    if (msg.type === 'init') { await init(msg.wasmUrl); postMessage({ type: 'ready' }); return; }
+    if (msg.type === 'init') { ready = init(msg.wasmUrl); await ready; postMessage({ type: 'ready' }); return; }
+    await ready;
     if (msg.type === 'build') {
       const t0 = performance.now(); const out = build(msg.doc);
       const transfer = out.meshes.flatMap((m) => [m.vertices.buffer, m.normals.buffer, m.triangles.buffer, m.lines.buffer, m.faceGroups.buffer, m.edgeGroups.buffer]);
@@ -463,8 +397,8 @@ if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof self.
       const caps = section(msg.axis, msg.pos);
       postMessage({ type: 'sectioned', id: msg.id, caps }, caps.flatMap((c) => [c.vertices.buffer, c.triangles.buffer, c.lines.buffer]));
     } else if (msg.type === 'export') {
-      const buf = exportSTL(msg.which || 'all');
-      postMessage({ type: 'exported', id: msg.id, format: 'stl', buf }, [buf]);
+      const fmt = msg.format || 'stl'; const buf = await exportFile(fmt, msg.which || 'all');
+      postMessage({ type: 'exported', id: msg.id, format: fmt, buf }, [buf]);
     }
   } catch (e) {
     postMessage({ type: 'fatal', id: msg.id, error: String(e?.message || e) });
