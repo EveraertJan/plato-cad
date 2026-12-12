@@ -55,11 +55,11 @@ const SK_TOOLS = [
   { id: 'polygon', label: 'Polygon', key: 'P', min: 2, tip: 'Click the center, then a corner. Size it with Dimension: the dashed circle sets the corner-to-corner size; two opposite sides give the size across flats (an M3 nut is 5.5 mm across flats; add about 0.3 mm for a nut trap).', touch: 'Drag from the center to a corner. Then Dimension the dashed circle (corner to corner) or two opposite sides (across flats).' },
 ];
 const SK_CONS = [
-  { id: 'coincident', label: 'Coincident', min: 2, need: 'two points, a point + a line, or two circles', tip: 'Makes points touch (or a point lie on a line / circle).' },
-  { id: 'horizontal', label: 'Horizontal', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines level.' },
-  { id: 'vertical', label: 'Vertical', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines straight up.' },
-  { id: 'equal', label: 'Equal', min: 2, need: 'two or more lines, or circles', tip: 'Same length (or same size circles).' },
-  { id: 'midpoint', label: 'Midpoint', min: 2, need: 'a point and a line', tip: 'Puts a point in the middle of a line. Great for centering.' },
+  { id: 'coincident', key: 'I', label: 'Coincident', min: 2, need: 'two points, a point + a line, or two circles', tip: 'Makes points touch (or a point lie on a line / circle).' },
+  { id: 'horizontal', key: 'H', label: 'Horizontal', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines level.' },
+  { id: 'vertical', key: 'V', label: 'Vertical', min: 2, need: 'one or more lines (or two points)', tip: 'Makes lines straight up.' },
+  { id: 'equal', key: 'E', label: 'Equal', min: 2, need: 'two or more lines, or circles', tip: 'Same length (or same size circles).' },
+  { id: 'midpoint', key: 'M', label: 'Midpoint', min: 2, need: 'a point and a line', tip: 'Puts a point in the middle of a line. Great for centering.' },
   { id: 'parallel', label: 'Parallel', min: 3, need: 'two lines', tip: 'Lines point the same way.' },
   { id: 'perpendicular', label: 'Perpendicular', min: 3, need: 'two lines', tip: 'Lines meet at 90°.' },
   { id: 'fix', label: 'Fix', min: 3, need: 'points', tip: 'Pins points where they are now.' },
@@ -686,7 +686,7 @@ $('#add').addEventListener('click', (e) => { const b = e.target.closest('[data-a
 function renderSketchToolbar() {
   $('#sk-tools').innerHTML = SK_TOOLS.filter((t) => t.min <= app.level).map((t) => `<button class="tb" data-tool="${t.id}" title="${t.tip} (${t.key})">${t.label}</button>`).join('') + `<label class="sides" id="sk-sides-wrap" hidden>Sides <input id="sk-sides" type="number" min="3" max="12" step="1" value="${editor.polySides || 6}" aria-label="Number of sides"></label>`;
   $('#sk-sides').oninput = (e) => { const n = Math.round(+e.target.value); if (n >= 3 && n <= 12) { editor.polySides = n; editor.render(); } };
-  $('#sk-cons').innerHTML = SK_CONS.filter((c) => c.min <= app.level).map((c) => `<button class="tb" data-cons="${c.id}" title="${c.tip} Select ${c.need}.">${c.label}</button>`).join('');
+  $('#sk-cons').innerHTML = SK_CONS.filter((c) => c.min <= app.level).map((c) => `<button class="tb" data-cons="${c.id}" title="${c.tip} Select ${c.need}.${c.key ? ` (${c.key})` : ''}">${c.label}</button>`).join('');
   updateSketchToolbar();
 }
 $('#sk-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-tool]'); if (b) { editor.setTool(b.dataset.tool); updateSketchToolbar(); } });
@@ -708,14 +708,40 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && app.stale) { e.preventDefault(); rebuild(true); return; }
   if (inField) return;
   if (app.pick && e.key === 'Escape') { stopPick(); return; }
+  if (e.key === '?' ) { toggleKeys(); return; }
+  if (e.key === 'Escape' && !$('#keys').hidden) { toggleKeys(false); return; }
+  if (app.mode !== 'sketch' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const v = { i: 'iso', t: 'top', f: 'front', r: 'right' }[e.key.toLowerCase()]; if (v) { viewer.view(v); return; }
+    if (e.key.toLowerCase() === 'x') { $('#v-section').click(); return; }
+  }
   if (app.mode === 'sketch') {
     if (e.key === 'Escape') { if (!$('#popover').hidden) { $('#popover').hidden = true; return; } if (!editor.cancel()) { editor.setTool('select'); } updateSketchToolbar(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); editor.deleteSelection(); updateSketchToolbar(); return; }
     const t = SK_TOOLS.find((x) => x.key.toLowerCase() === e.key.toLowerCase() && x.min <= app.level); if (t) { editor.setTool(t.id); updateSketchToolbar(); return; }
-    if (e.key.toLowerCase() === 'd') { $('#sk-dim').click(); e.preventDefault(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); editor.setTool('select'); editor.selectAll(); updateSketchToolbar(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.toLowerCase() === 'd') { e.preventDefault(); if ($('#sk-dim').disabled) toast('Dimension: first select a line, a circle, or two points.', 'info'); else $('#sk-dim').click(); return; }
+    const c = SK_CONS.find((x) => x.key && x.key.toLowerCase() === e.key.toLowerCase() && x.min <= app.level);
+    if (c) { e.preventDefault(); if (editor.plan(c.id)) { editor.applyConstraint(c.id); updateSketchToolbar(); } else toast(`${c.label}: first select ${c.need}.`, 'info'); return; }
     if (e.key === 'Enter') { const s = editor.selection(); if (s.constraints.length === 1) editor.dimension(s.constraints[0]); }
   }
 });
+
+// keyboard shortcut overview (press ?)
+function toggleKeys(show) {
+  const box = $('#keys'); show = show ?? box.hidden; box.hidden = !show; if (!show) return;
+  const row = (k, t) => `<tr><td>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</td><td>${t}</td></tr>`;
+  const mod = /Mac|iPad|iPhone/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  box.innerHTML = `<div class="keys-in shade"><button class="ib keys-x" title="Close (Esc)">✕</button><h3>Keyboard shortcuts</h3><div class="keys-cols"><div><h4>In a sketch</h4><table>
+    ${SK_TOOLS.filter((t) => t.min <= app.level).map((t) => row(t.key, t.label)).join('')}
+    ${row('D', 'Dimension')}${SK_CONS.filter((c) => c.key && c.min <= app.level).map((c) => row(c.key, c.label)).join('')}
+    ${row(mod + ' A', 'Select all')}${row('Delete', 'Delete selection')}${row('Esc', 'Stop drawing / clear selection')}</table></div>
+    <div><h4>3D view</h4><table>${row('I', '3D view')}${row('T', 'Top')}${row('F', 'Front')}${row('R', 'Right')}${row('X', 'Section on / off')}</table>
+    <h4>Everywhere</h4><table>${row(mod + ' Z', 'Undo')}${row(mod + ' Shift Z', 'Redo')}${row(mod + ' Enter', 'Recalculate (when paused)')}${row('?', 'This list')}</table></div></div></div>`;
+  box.querySelector('.keys-x').onclick = () => toggleKeys(false);
+}
+$('#btn-keys').onclick = () => { closeMenus(); toggleKeys(true); };
+$('#keys').addEventListener('click', (e) => { if (e.target.id === 'keys') toggleKeys(false); });
 
 // ---------------------------------------------------------------- lessons / coach
 function lessonCtx() { return { doc: app.doc, mode: app.mode, sketchFeature: app.mode === 'sketch' ? editor.feature : null, status: app.mode === 'sketch' ? editor.status : null, results: app.results, scope: app.scope, flags: { ...app.flags, dragged: editor.dragged }, picking: !!app.pick }; }

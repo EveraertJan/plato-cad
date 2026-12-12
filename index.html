@@ -37,6 +37,14 @@ button,input,select{font:inherit;color:inherit}
 .shade::after{content:'';position:absolute;left:5px;top:5px;width:100%;height:100%;pointer-events:none;background:var(--stip);clip-path:polygon(calc(100% - 5px) 0,100% 0,100% 100%,0 100%,0 calc(100% - 5px),calc(100% - 5px) calc(100% - 5px))}
 body[data-level="1"] [data-min="2"],body[data-level="1"] [data-min="3"],body[data-level="2"] [data-min="3"]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#keys{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 60%,transparent)}
+#keys[hidden]{display:none}
+.keys-in{position:relative;background:var(--bg,#fff);border:1px solid var(--ink,#000);padding:18px 22px;max-width:640px;width:calc(100% - 32px);max-height:86vh;overflow:auto}
+.keys-in h3{margin:0 0 10px;font-size:16px}.keys-in h4{margin:12px 0 4px;font-size:13px}
+.keys-cols{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}@media (max-width:560px){.keys-cols{grid-template-columns:1fr}}
+.keys-in td{padding:2px 10px 2px 0;font-size:13px;vertical-align:top}.keys-in td:first-child{white-space:nowrap}
+.keys-in kbd{display:inline-block;min-width:18px;text-align:center;border:1px solid var(--ink,#000);padding:0 5px;font:12px/18px ui-monospace,monospace}
+.keys-x{position:absolute;top:8px;right:8px}
 </style>
 </head>
 <body data-level="1">
@@ -68,7 +76,7 @@ header{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 12px;bor
   <div id="level" role="group" aria-label="Level"><span class="hide-s">Level</span><button data-l="1" title="Level 1 · First steps">1</button><button data-l="2" title="Level 2 · Making things">2</button><button data-l="3" title="Level 3 · Everything">3</button></div>
   <div class="mwrap"><button class="btn" id="btn-lessons" data-menu="m-lessons">Lessons</button><div class="menu shade" id="m-lessons" hidden><div id="lessons-list"></div></div></div>
   <div class="mwrap"><button class="btn" data-menu="m-file">File</button><div class="menu shade" id="m-file" hidden>
-    <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button></div></div>
+    <button class="mi" id="btn-new">New part</button><button class="mi" id="btn-open">Open project…<small>A .json file saved from Plato</small></button><button class="mi" id="exp-json">Save project<small>Keep it, hand it in, open it later</small></button><button class="mi" id="btn-keys">Keyboard shortcuts<small>Or press ?</small></button></div></div>
   <div class="mwrap"><button class="btn primary" data-menu="m-exp">Export</button><div class="menu shade" id="m-exp" hidden>
     <button class="mi" id="exp-stl"><b>STL, all parts</b><small>One file for your slicer and 3D printer</small></button><button class="mi" id="exp-parts"><b>STL, each part separately</b><small>One file per part (e.g. box and lid), in a .zip</small></button><button class="mi" id="exp-3mf"><b>3MF</b><small>For PrusaSlicer, Bambu Studio, Cura: every part stays a separate, named object, sizes in mm</small></button><button class="mi" id="exp-step"><b>STEP</b><small>Exact shape for other CAD programs (Onshape, Fusion, FreeCAD)</small></button><button class="mi" id="exp-svg"><b>Face as SVG</b><small>Click a flat face: its outline, 1:1 in mm (laser cutter, drawings)</small></button><div class="mi qrow"><span>Round surfaces</span><span id="quality" class="seg"><button data-q="draft">Coarse</button><button data-q="normal">Normal</button><button data-q="fine">Smooth</button></span><small>More smooth = bigger STL, slower to calculate</small></div></div></div>
   <input type="file" id="open-file" accept=".json,application/json" hidden>
@@ -283,5 +291,6 @@ body.sketching #paused{top:auto;bottom:58px;left:auto;right:12px}body.picking #p
 <div id="modal" hidden></div>
 <div id="toasts" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
+<div id="keys" hidden></div>
 </body>
 </html>

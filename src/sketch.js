@@ -285,6 +285,11 @@ export class SketchEditor {
     this.history(snap); this.focus = null; this.sel.clear(); this.emitSel(); this.solve(); this.onChange('detach'); this.render();
   }
   emitSel() { this.onSelection?.(this.selection()); }
+  selectAll() {
+    const sk = this.feature.sketch; this.draft = null;
+    this.sel = new Set([...sk.points.filter((p) => !p.origin && !p.ref).map((p) => 'p:' + p.id), ...sk.lines.map((l) => 'l:' + l.id), ...sk.circles.map((c) => 'c:' + c.id)]);
+    this.emitSel(); this.render();
+  }
   selection() {
     const s = { points: [], lines: [], circles: [], constraints: [] };
     for (const k of this.sel) { const [t, id] = k.split(':'); ({ p: s.points, l: s.lines, c: s.circles, k: s.constraints })[t].push(id); }
