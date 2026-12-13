@@ -158,6 +158,18 @@ function shellSolid(sh, t, which) {
     const out = r.cast(b.Shape()); if (!(r.measureVolume(out) > 1e-6)) throw new Error('empty'); return out;
   } finally { list.delete(); b.delete(); }
 }
+// Rotate a vector around a unit axis (Rodrigues)
+function rotVec(p, k, deg) { const a = (deg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a); return add(add(p.map((x) => x * c), cross(k, p), sn), k, dot(k, p) * (1 - c)); }
+// Turn a sketch plane around its own origin: tilt around its X, then its (new) Y, then turn around its normal
+function rotateFrame(fr, f, v) {
+  const deg = (k, label) => (f[k] != null && String(f[k]).trim() !== '' ? v(f[k], label) : 0);
+  const ax = deg('rx', 'Tilt around sketch X'), ay = deg('ry', 'Tilt around sketch Y'), az = deg('rz', 'Turn in its plane');
+  let { x, y, n } = fr;
+  if (ax) { y = rotVec(y, x, ax); n = rotVec(n, x, ax); }
+  if (ay) { x = rotVec(x, y, ay); n = rotVec(n, y, ay); }
+  if (az) { x = rotVec(x, n, az); y = rotVec(y, n, az); }
+  return ax || ay || az ? { ...fr, x: norm(x), y: norm(y), n: norm(n) } : fr;
+}
 // Turn a placed box or cylinder around its own position point: first X, then Y, then Z (in degrees)
 function placeRotation(solid, f, v, pivot) {
   const deg = (k, label) => (f[k] != null && String(f[k]).trim() !== '' ? v(f[k], label) : 0);
@@ -221,6 +233,7 @@ export function build(doc) {
         } else frame = { ...NAMED[f.plane || 'XY'] };
         frame = { ...frame, o: add(frame.o, frame.n, v(f.offset || 0, 'Offset')) };
         { const sx = v(f.shiftX || 0, 'Shift X'), sy = v(f.shiftY || 0, 'Shift Y'); if (sx || sy) frame = { ...frame, o: add(add(frame.o, frame.x, sx), frame.y, sy) }; }
+        frame = rotateFrame(frame, f, v);
         const st = solveSketch(sk, scope);
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);

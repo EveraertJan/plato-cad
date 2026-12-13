@@ -35,7 +35,8 @@ const EDGE_OPTS = [['pick', 'Pick in 3D', 2], ['vertical', 'Vertical'], ['top', 
 const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New body', 3]];
 const FIELDS = {
   sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 },
-    { k: 'shiftX', label: 'Move sideways (sketch X)', kind: 'expr', min: 2 }, { k: 'shiftY', label: 'Move up/down (sketch Y)', kind: 'expr', min: 2, hint: 'Moves the whole sketch; its own constraints stay as they are.' }],
+    { k: 'shiftX', label: 'Move sideways (sketch X)', kind: 'expr', min: 2 }, { k: 'shiftY', label: 'Move up/down (sketch Y)', kind: 'expr', min: 2, hint: 'Moves the whole sketch; its own constraints stay as they are.' },
+    { k: 'rx', label: 'Tilt around sketch X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Tilt around sketch Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Turn in its plane', kind: 'expr', unit: '°', min: 2, hint: 'Turns the whole sketch around its own origin (the 0,0 point after offset and moving): first the tilts, then the turn.' }],
   extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
     { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
