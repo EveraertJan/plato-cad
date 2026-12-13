@@ -158,6 +158,13 @@ function shellSolid(sh, t, which) {
     const out = r.cast(b.Shape()); if (!(r.measureVolume(out) > 1e-6)) throw new Error('empty'); return out;
   } finally { list.delete(); b.delete(); }
 }
+// Turn a placed box or cylinder around its own position point: first X, then Y, then Z (in degrees)
+function placeRotation(solid, f, v, pivot) {
+  const deg = (k, label) => (f[k] != null && String(f[k]).trim() !== '' ? v(f[k], label) : 0);
+  const a = [deg('rx', 'Rotate around X'), deg('ry', 'Rotate around Y'), deg('rz', 'Rotate around Z')];
+  [[1, 0, 0], [0, 1, 0], [0, 0, 1]].forEach((dir, i) => { if (Math.abs(a[i] % 360) > 1e-9) solid = solid.rotate(a[i], pivot, dir); });
+  return solid;
+}
 const niceError = (e, f) => {
   const m = String(e?.message || e);
   const ours = /^(Pick|The |There|Body|Nothing|No |Round|Angle|Sizes|Wall|Must|Distance|Top size|A dimension|Can’t|\d+ of)/.test(m);
@@ -275,11 +282,13 @@ export function build(doc) {
         if (cr > 0 && cr * 2 >= Math.min(sx, sy) - 1e-9) throw new Error('Round corners must be less than half the width and depth.');
         let solid = r.makeBox([ox, oy, z], [ox + sx, oy + sy, z + sz]);
         solid = roundSides(solid, cr, [0, 0, z], [0, 0, 1], sz);
+        solid = placeRotation(solid, f, v, [x, y, z]);
         results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'cylinder') {
         const dia = v(f.d, 'Diameter'), h = v(f.h, 'Height');
         if (dia <= 0 || h <= 0) throw new Error('Sizes must be more than 0');
-        const solid = r.makeCylinder(dia / 2, h, [v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')], [0, 0, 1]);
+        const base = [v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')];
+        const solid = placeRotation(r.makeCylinder(dia / 2, h, base, [0, 0, 1]), f, v, base);
         results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
       } else if (f.type === 'shell') {
         const i = targetBody(f); const t = v(f.thickness, 'Wall');
