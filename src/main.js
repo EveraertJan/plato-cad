@@ -71,8 +71,23 @@ const app = {
   doc: null, level: store.get('plato.level', 0), selectedId: null, mode: '3d', results: {}, meshes: [], scope: {}, paramErrors: {},
   undo: [], redo: [], flags: { dragged: false, exported: false }, lesson: store.get('plato.lesson', null), done: store.get('plato.done', []),
 };
-const blankDoc = () => ({ version: 1, name: 'My part', params: [], features: [] });
-app.doc = store.get('plato.doc', null) || blankDoc();
+const blankDoc = () => ({ version: 1, name: 'My part', params: [], features: [], bodyIds: 2 });
+// Older projects named parts "Body 1", "Body 2"… by counting; a part is now named after the step that creates it
+function migrateBodies(doc) {
+  if (!doc || doc.bodyIds === 2) return doc;
+  const SOL = ['extrude', 'revolve', 'box', 'cylinder']; const made = [];
+  for (const f of doc.features || []) if (!f.suppressed && SOL.includes(f.type) && ((f.mode || 'add') === 'new' || ((f.mode || 'add') === 'add' && !made.length))) made.push(f.id);
+  const map = (n) => { const m = /^Body (\d+)$/.exec(n || ''); return m && made[+m[1] - 1] ? made[+m[1] - 1] : n; };
+  for (const f of doc.features || []) {
+    if (f.body && f.body !== 'last') f.body = map(f.body);
+    if (f.face?.body) f.face.body = map(f.face.body);
+    if (f.owner) f.owner = map(f.owner); // checked again on the next build
+  }
+  if (doc.bodyLabels) doc.bodyLabels = Object.fromEntries(Object.entries(doc.bodyLabels).map(([k, v]) => [map(k), v]));
+  if (doc.hiddenBodies) doc.hiddenBodies = doc.hiddenBodies.map(map);
+  doc.bodyIds = 2; return doc;
+}
+app.doc = migrateBodies(store.get('plato.doc', null)) || blankDoc();
 
 let viewer;
 try { viewer = new Viewer($('#view3d')); 
@@ -272,7 +287,7 @@ function changed({ rebuildNow = false } = {}) {
   if (app.mode === 'sketch') updateSketchToolbar();
 }
 function restore(json) {
-  app.doc = JSON.parse(json);
+  app.doc = migrateBodies(JSON.parse(json));
   if (app.mode === 'sketch') { const f = app.doc.features.find((x) => x.id === editor.feature.id); if (f) { editor.feature = f; editor.sel.clear(); editor.focus = null; editor.solve(); editor.render(); renderConsList(); } else exitSketch(); }
   changed(); renderProps();
 }
@@ -400,13 +415,18 @@ function assignOwners() {
   let changed = false; const someOff = (app.doc.hiddenBodies || []).length > 0;
   for (const f of app.doc.features) {
     if (!parts.has(f.id)) continue; const p = parts.get(f.id); const own = p.size === 1 ? [...p][0] : undefined;
-    if (someOff && 'owner' in f) continue; // while a part is off, a cut only sees the parts that are on: keep the grouping as it was
+    if (someOff && 'owner' in f && f.mode === 'cut' && (!f.body || f.body === 'last')) continue; // a cut only sees the parts that are on: keep its grouping
     const want = own ?? null; // null = shared by several parts (or none): stays in its own place
     if (f.owner !== want) { f.owner = want; changed = true; }
   }
   if (changed) store.set('plato.doc', app.doc);
 }
-const bodyLabel = (name) => app.doc.bodyLabels?.[name] || app.knownBodies.get(name)?.label || name;
+function partNumber(name) {
+  const made = []; for (const f of app.doc.features) if (!f.suppressed && SOLID_TYPES.includes(f.type) && ((f.mode || 'add') === 'new' || ((f.mode || 'add') === 'add' && !made.length))) made.push(f.id);
+  const k = made.indexOf(name); return k >= 0 ? `Part ${k + 1}` : 'Part';
+}
+const SOLID_TYPES = ['extrude', 'revolve', 'box', 'cylinder'];
+const bodyLabel = (name) => app.doc.bodyLabels?.[name] || app.knownBodies.get(name)?.label || partNumber(name);
 function renderHistory() {
   const list = $('#history');
   if (!app.doc.features.length) { list.innerHTML = '<li class="empty">Nothing yet. Start with <b>＋ Sketch</b>.</li>'; return; }
@@ -475,7 +495,7 @@ function setPart(f, part) {
   if (f.type === 'sketch') return true;
   if (SOLID.has(f.type) && (f.mode || 'add') === 'new') {
     if (f.owner === part) return true;
-    const others = app.doc.features.filter((g) => g !== f && g.owner === f.owner && f.owner);
+    const others = app.doc.features.filter((g) => g !== f && g.owner === f.owner && f.owner && !(g.type === 'sketch' && g.id === f.sketchId));
     if (others.length) { toast(`“${f.name}” makes the part ${bodyLabel(f.owner)}. Move or delete that part’s other steps first.`, 'warn'); return false; }
     f.mode = 'add';
   }
@@ -818,7 +838,7 @@ $('#exp-svg').onclick = () => startSvgPick();
 $('#exp-json').onclick = () => { closeMenus(); saveFile(`${safeName()}.json`, new Blob([JSON.stringify({ app: 'plato', ...app.doc }, null, 1)], { type: 'application/json' })); };
 $('#open-file').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  try { const d = JSON.parse(await file.text()); if (!Array.isArray(d.features) || !Array.isArray(d.params)) throw new Error('This is not a Plato project file.'); exitSketch(); mutate(() => { delete d.app; app.doc = d; app.selectedId = null; }); app.fitted = false; renderProps(); toast(`Opened ${file.name}`, 'ok'); }
+  try { const d = JSON.parse(await file.text()); if (!Array.isArray(d.features) || !Array.isArray(d.params)) throw new Error('This is not a Plato project file.'); exitSketch(); mutate(() => { delete d.app; app.doc = migrateBodies(d); app.selectedId = null; }); app.fitted = false; renderProps(); toast(`Opened ${file.name}`, 'ok'); }
   catch (err) { toast('Couldn’t open that file: ' + err.message, 'warn'); }
 });
 $('#btn-open').onclick = () => { closeMenus(); $('#open-file').click(); };

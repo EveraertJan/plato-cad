@@ -185,7 +185,7 @@ function placeRotation(solid, f, v, pivot) {
 }
 const niceError = (e, f) => {
   const m = String(e?.message || e);
-  const ours = /^(Pick|The |There|Body|Nothing|No |Round|Angle|Sizes|Wall|Must|Distance|Top size|A dimension|Can’t|\d+ of)/.test(m);
+  const ours = /^(Pick|The |There|Body|Part|This |Nothing|No |Round|Angle|Sizes|Wall|Must|Distance|Top size|A dimension|Can’t|\d+ of)/.test(m);
   if (!ours) {
     if (f.type === 'fillet') return 'Couldn’t round these edges. Try a smaller radius, or round before the shell.';
     if (f.type === 'chamfer') return 'Couldn’t bevel these edges. Try a smaller distance.';
@@ -202,7 +202,10 @@ export function build(doc) {
   if (doc.quality === 'fine') quality = { tolerance: 0.01, angularTolerance: 0.06 };
   else if (doc.quality === 'draft') quality = { tolerance: 0.1, angularTolerance: 0.35 };
   else quality = { tolerance: 0.03, angularTolerance: 0.15 };
-  const bodies = []; const results = []; const sketches = {}; let bodyCounter = 0;
+  // a part is named after the step that creates it (its id), so names, on/off and grouping never shift to another part
+  const bodies = []; const results = []; const sketches = {}; let bodyCounter = 0; const created = [];
+  class HiddenTarget { constructor(name) { this.name = name; } }
+  const skippedSketch = new Map(); // sketches of parts that are off
   const scopeKey = JSON.stringify(scope) + '|' + JSON.stringify(quality);
   gen++;
   const cached = (key, make) => {
@@ -212,25 +215,29 @@ export function build(doc) {
   };
   const hidden = new Set(doc.hiddenBodies || []); const labels = doc.bodyLabels || {};
   const defaultName = /^(Extrude|Revolve|Box|Cylinder|Block|Cut|Sketch) ?\d*$/;
-  const labelFor = (name, f) => labels[name] || ((f.name || '').trim() && !defaultName.test(f.name.trim()) ? f.name.trim() : name);
+  const labelFor = (name, f) => labels[name] || ((f.name || '').trim() && !defaultName.test(f.name.trim()) ? f.name.trim() : `Part ${bodyCounter}`);
+  const makesPart = (f) => ['extrude', 'revolve', 'box', 'cylinder'].includes(f.type) && ((f.mode || 'add') === 'new' || ((f.mode || 'add') === 'add' && !created.length));
   const targetBody = (f) => {
-    if (!bodies.length) throw new Error('There is no solid yet. Start with an extrude, box or cylinder.');
-    const i = f.body != null && f.body !== '' && f.body !== 'last' ? bodies.findIndex((b) => b.name === f.body) : bodies.length - 1;
-    if (i < 0) throw new Error(`Body “${f.body}” doesn’t exist (anymore).`);
+    if (!created.length) throw new Error('There is no solid yet. Start with an extrude, box or cylinder.');
+    const name = f.body != null && f.body !== '' && f.body !== 'last' ? f.body : created[created.length - 1];
+    if (hidden.has(name)) throw new HiddenTarget(name); // works on a part that is turned off: skip it too
+    const i = bodies.findIndex((b) => b.name === name);
+    if (i < 0) throw new Error(`Part “${labels[name] || name}” doesn’t exist (anymore). Pick another part.`);
     return i;
   };
   const overlaps = (a, b) => { const A = boundsOf(a), B = boundsOf(b); return [0, 1, 2].every((k) => A[0][k] <= B[1][k] + 1e-6 && B[0][k] <= A[1][k] + 1e-6); };
   // make() builds the new solid; it only runs when the result isn't remembered yet
   const addSolid = (f, make, toolSig) => {
     const mode = f.mode || 'add'; let tool = null; const getTool = () => (tool ??= make());
-    if (mode === 'new' || (!bodies.length && mode === 'add')) {
-      const name = `Body ${++bodyCounter}`; const sig = H('new', toolSig);
+    if (makesPart(f)) {
+      const name = f.id; ++bodyCounter; created.push(name); const sig = H('new', toolSig);
       bodies.push({ name, label: labelFor(name, f), shape: cached(sig, getTool), sig }); return [name];
     }
     if (mode === 'add') { const b = bodies[targetBody(f)]; const sig = H(b.sig, 'add', toolSig); b.shape = cached(sig, () => b.shape.fuse(getTool())); b.sig = sig; return [b.name]; }
-    if (!bodies.length) throw new Error('Nothing to cut from yet.');
+    if (!bodies.length) { if (created.length) throw new HiddenTarget(created[created.length - 1]); throw new Error('Nothing to cut from yet.'); } // only parts that are off
     const hit = []; const only = f.body && f.body !== 'last' ? f.body : null; // a cut can be limited to one part
-    if (only && !bodies.some((b) => b.name === only)) throw new Error(`Part “${labels[only] || only}” doesn’t exist (anymore).`);
+    if (only && hidden.has(only)) throw new HiddenTarget(only);
+    if (only && !bodies.some((b) => b.name === only)) throw new Error(`Part “${labels[only] || only}” doesn’t exist (anymore). Pick another part.`);
     for (const b of bodies) {
       if (only && b.name !== only) continue;
       const sig = H(b.sig, 'cut', toolSig);
@@ -244,10 +251,10 @@ export function build(doc) {
     const f = doc.features[fi];
     if (fi >= stopAt) { results.push({ id: f.id, state: 'rolled' }); continue; }
     if (f.suppressed) { results.push({ id: f.id, state: 'suppressed' }); continue; }
-    if (f.owner && hidden.has(f.owner)) { // part turned off: skip its steps, but keep the part numbering the same
-      if (f.mode === 'new' || (!bodies.length && bodyCounter === 0 && ['extrude', 'revolve', 'box', 'cylinder'].includes(f.type) && (f.mode || 'add') === 'add')) bodyCounter++;
-      results.push({ id: f.id, state: 'hidden', bodies: [f.owner] }); continue;
-    }
+    // part turned off: skip the step that makes it (and, below, every step that works on it); sketches follow their part
+    if (makesPart(f) && hidden.has(f.id)) { bodyCounter++; created.push(f.id); results.push({ id: f.id, state: 'hidden', bodies: [f.id] }); continue; }
+    if (f.type === 'sketch' && f.owner && hidden.has(f.owner)) { skippedSketch.set(f.id, f.owner); results.push({ id: f.id, state: 'hidden', bodies: [f.owner] }); continue; }
+    if ((f.type === 'extrude' || f.type === 'revolve') && skippedSketch.has(f.sketchId) && !makesPart(f)) { results.push({ id: f.id, state: 'hidden', bodies: [skippedSketch.get(f.sketchId)] }); continue; }
     const fkey = featKey(f);
     try {
       if (f.type === 'sketch') {
@@ -362,6 +369,7 @@ export function build(doc) {
         results.push({ id: f.id, state: 'ok', bodies: [b.name], picks: f.edges === 'pick' ? e.picks : undefined });
       } else results.push({ id: f.id, state: 'ok' });
     } catch (e) {
+      if (e instanceof HiddenTarget) { results.push({ id: f.id, state: 'hidden', bodies: [e.name] }); continue; }
       results.push({ id: f.id, state: 'error', error: niceError(e, f) });
     }
   }
