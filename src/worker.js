@@ -229,8 +229,10 @@ export function build(doc) {
     }
     if (mode === 'add') { const b = bodies[targetBody(f)]; const sig = H(b.sig, 'add', toolSig); b.shape = cached(sig, () => b.shape.fuse(getTool())); b.sig = sig; return [b.name]; }
     if (!bodies.length) throw new Error('Nothing to cut from yet.');
-    const hit = [];
+    const hit = []; const only = f.body && f.body !== 'last' ? f.body : null; // a cut can be limited to one part
+    if (only && !bodies.some((b) => b.name === only)) throw new Error(`Part “${labels[only] || only}” doesn’t exist (anymore).`);
     for (const b of bodies) {
+      if (only && b.name !== only) continue;
       const sig = H(b.sig, 'cut', toolSig);
       const e = cached(sig, () => (overlaps(b.shape, getTool()) ? { hit: true, shape: b.shape.cut(getTool()) } : { hit: false }));
       if (e.hit) { b.shape = e.shape; b.sig = sig; hit.push(b.name); }

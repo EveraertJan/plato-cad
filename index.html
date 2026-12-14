@@ -124,6 +124,19 @@ h3:first-child{margin-top:2px}
 #history .gcar{width:22px;font-size:12px}
 #history .gl{list-style:none;margin:0 0 4px 11px;padding:0 0 0 8px;border-left:1px dotted var(--ink)}
 #history li.goff .gn{opacity:.45}#history .gbad{font-weight:400}
+#history .grip{width:14px;margin-left:-4px;color:var(--muted);cursor:grab;touch-action:none;line-height:28px;font-size:14px;user-select:none;opacity:0}
+#history li[data-id]:hover .grip,#history li[data-id].sel .grip{opacity:1}
+@media (pointer:coarse){#history .grip{opacity:1;width:22px;font-size:16px}}
+#history li.dragging{opacity:.35}
+.drag-ghost{position:fixed;z-index:80;pointer-events:none;list-style:none;display:flex;gap:8px;align-items:center;padding:6px 8px;background:var(--bg);border:1px solid var(--ink);font-size:14px}
+.drag-ghost .acts,.drag-ghost .note{display:none}
+.drop-line{position:fixed;z-index:79;height:0;border-top:2px solid var(--hl);pointer-events:none}
+#history .drop-into{outline:1px dashed var(--hl);outline-offset:-1px}
+#history li.newpart{display:block;padding:6px 0 0;border:0;cursor:default}#history li.newpart:hover{background:none}
+#history .np{width:100%;text-align:left;border:1px dashed var(--ink);background:none;color:var(--ink);font:inherit;padding:6px 8px;cursor:pointer}
+#history .np:hover{border-style:solid}
+#history .npm{display:flex;gap:6px;margin-top:6px}#history .npm button{flex:1;white-space:nowrap;font-size:13px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font:inherit;padding:6px 4px;cursor:pointer}
+#history .npm button:hover{background:var(--ink);color:var(--bg)}
 #history .acts{display:flex;opacity:0}#history li:hover .acts,#history li.sel .acts{opacity:1}
 .note{font-size:12px;margin-top:2px}.note.free{color:var(--muted);text-decoration:underline dotted 1px;text-underline-offset:3px}.note.err{color:var(--ink)}.note.err::before{content:'⚠ '}
 .empty{color:var(--muted);padding:6px 2px;font-size:13px}

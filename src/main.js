@@ -32,18 +32,18 @@ const DEFAULTS = {
   chamfer: () => ({ radius: '1', edges: 'top', body: 'last' }),
 };
 const EDGE_OPTS = [['pick', 'Pick in 3D', 2], ['vertical', 'Vertical'], ['top', 'Top'], ['bottom', 'Bottom'], ['all', 'All']];
-const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New body', 3]];
+const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New part', 2]];
 const FIELDS = {
   sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 },
     { k: 'shiftX', label: 'Move sideways (sketch X)', kind: 'expr', min: 2 }, { k: 'shiftY', label: 'Move up/down (sketch Y)', kind: 'expr', min: 2, hint: 'Moves the whole sketch; its own constraints stay as they are.' },
     { k: 'rx', label: 'Tilt around sketch X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Tilt around sketch Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Turn in its plane', kind: 'expr', unit: '°', min: 2, hint: 'Turns the whole sketch around its own origin (the 0,0 point after offset and moving): first the tilts, then the turn.' }],
-  extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
+  extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
     { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
     { k: 'taper', label: 'Taper: size of the far end', kind: 'expr', unit: '%', min: 2, show: (f) => !f.throughAll, hint: '100 = straight walls · 50 = half size · 0 = a point (pyramid or cone)' }],
-  revolve: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'axis', label: 'Axis', kind: 'axis' }, { k: 'angle', label: 'Angle', kind: 'expr', unit: '°', hint: '360 = all the way round' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
-  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the box around its position point (the corner, or the center when centered). First X, then Y, then Z.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
-  cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the cylinder around the center of its bottom. Rotate X or Y by 90 to lay it on its side.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }],
+  revolve: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'axis', label: 'Axis', kind: 'axis' }, { k: 'angle', label: 'Angle', kind: 'expr', unit: '°', hint: '360 = all the way round' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
+  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the box around its position point (the corner, or the center when centered). First X, then Y, then Z.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
+  cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the cylinder around the center of its bottom. Rotate X or Y by 90 to lay it on its side.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
   shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['topbottom', 'Top and bottom (a tube)'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
   fillet: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
   chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
@@ -285,7 +285,7 @@ function addFeature(type) {
   if (app.mode === 'sketch') exitSketch();
   const f = { id: newFid(), type, name: nextName(type), ...DEFAULTS[type]() };
   const idx = app.selectedId ? app.doc.features.findIndex((x) => x.id === app.selectedId) + 1 : app.doc.features.length;
-  if (type === 'extrude' || type === 'revolve') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; }
+  if (type === 'extrude' || type === 'revolve') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; if (f.sketchId && f.sketchId === app.newPartSketch) { f.mode = 'new'; app.newPartSketch = null; } }
   mutate(() => { app.doc.features.splice(idx, 0, f); app.selectedId = f.id; });
   renderProps();
   if (type === 'sketch') enterSketch(f.id);
@@ -417,8 +417,8 @@ function renderHistory() {
     if (r?.state === 'error') note = `<div class="note err">${esc(r.error)}</div>`;
     else if (f.type === 'sketch' && !off) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
     const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', off ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
-    return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
-      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === feats.length - 1 ? 'disabled' : ''}>↓</button>${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
+    return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="grip" data-min="2" title="Drag to move (or Alt + ↑/↓)" aria-hidden="true">⠿</span><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
+      <span class="acts">${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
   };
   // a part's group appears where its first step is; steps shared by several parts stay in their own place
   const done = new Set(); let html = '';
@@ -435,7 +435,7 @@ function renderHistory() {
         <span class="gacts"><button class="ib" data-gact="ren" title="Rename part">✎</button><button class="ib geye" data-gact="eye" title="${off ? 'Turn this part on' : 'Turn this part off (hidden and not calculated)'}" aria-pressed="${!off}">${off ? '◌' : '◉'}</button></span></div>
       ${open ? `<ol class="gl">${kids.map(([g, j]) => stepLi(g, j)).join('')}</ol>` : ''}</li>`;
   });
-  list.innerHTML = html;
+  list.innerHTML = html + `<li class="newpart" data-min="2"><button class="np" type="button" title="Start a new, separate part (drop a step here to make it its own part)">＋ New part</button></li>`;
 }
 function renameBody(name) {
   const gn = document.querySelector(`#history li.grp[data-body="${CSS.escape(name)}"] .gn`); if (!gn) return;
@@ -466,11 +466,110 @@ $('#history').addEventListener('click', (e) => {
   if (e.target.closest('.gn')) { if (e.detail >= 2) { renameBody(name); return; } app.foldTimer = setTimeout(fold, 260); return; } // wait: it may be a double-click to rename
   fold();
 });
+// ---------------------------------------------------------------- moving steps (drag & drop, Alt+↑/↓) and new parts
+const SOLID = new Set(['extrude', 'revolve', 'box', 'cylinder']);
+const partOf = (f) => f.owner || null;
+// which part does a step change? "latest part" depends on the order, so pin it before moving
+function pinBody(f) { if (f.type !== 'sketch' && (f.mode || 'add') !== 'new' && (!f.body || f.body === 'last') && f.owner) f.body = f.owner; }
+function setPart(f, part) {
+  if (f.type === 'sketch') return true;
+  if (SOLID.has(f.type) && (f.mode || 'add') === 'new') {
+    if (f.owner === part) return true;
+    const others = app.doc.features.filter((g) => g !== f && g.owner === f.owner && f.owner);
+    if (others.length) { toast(`“${f.name}” makes the part ${bodyLabel(f.owner)}. Move or delete that part’s other steps first.`, 'warn'); return false; }
+    f.mode = 'add';
+  }
+  f.body = part; return true;
+}
+// move a step (plus a sketch only it uses) to a new place; target = { before | after: id } or { into: part } or { newPart: true }
+function moveStep(id, target) {
+  const A = app.doc.features; const f = A.find((x) => x.id === id); if (!f) return;
+  const sk = (f.type === 'extrude' || f.type === 'revolve') && f.sketchId ? A.find((x) => x.id === f.sketchId) : null;
+  const carry = sk && !A.some((x) => x !== f && x.sketchId === sk.id) && A.indexOf(sk) < A.indexOf(f) ? [sk, f] : [f];
+  if (target.before === id || target.after === id) return;
+  const snap = JSON.stringify(app.doc);
+  const next = A.filter((x) => !carry.includes(x)); let at, part;
+  if (target.newPart) {
+    if (!SOLID.has(f.type)) { toast('Only an Extrude, Revolve, Box or Cylinder can start a new part.', 'info'); return; }
+    at = next.length;
+  } else if (target.into) { part = target.into; const last = next.map((x, k) => [x, k]).filter(([x]) => x.owner === part).pop(); at = last ? last[1] + 1 : next.length; }
+  else { const ref = target.before || target.after; const k = next.findIndex((x) => x.id === ref); if (k < 0) return; at = target.before ? k : k + 1; part = next[k].owner || null; }
+  next.splice(at, 0, ...carry);
+  // sketches must come before the steps that use them
+  const bad = next.find((x, k) => (x.type === 'extrude' || x.type === 'revolve') && x.sketchId && next.findIndex((y) => y.id === x.sketchId) > k);
+  if (bad) { toast(`“${bad.name}” uses ${next.find((y) => y.id === bad.sketchId)?.name}, so that sketch must stay above it.`, 'warn'); return; }
+  pinBody(f);
+  // a step that works on a part can't go above the step that makes that part
+  { const P = target.newPart ? null : part && part !== f.owner ? part : (f.body && f.body !== 'last' ? f.body : f.owner);
+    const makes = SOLID.has(f.type) && ((f.mode || 'add') === 'new' || f.owner === P && !next.slice(0, next.indexOf(f)).some((x) => x.owner === P && SOLID.has(x.type)));
+    if (P && !makes && f.type !== 'sketch') {
+      const ci = next.findIndex((x) => x.owner === P && x !== f && SOLID.has(x.type) && ((x.mode || 'add') === 'new' || true));
+      if (ci < 0 || ci > next.indexOf(f)) { toast(`“${f.name}” works on ${bodyLabel(P)}, so it has to stay below the step that makes ${bodyLabel(P)}.`, 'warn'); app.doc = JSON.parse(snap); return; }
+    } }
+  if (target.newPart) { f.mode = 'new'; delete f.body; f.owner = null; }
+  else if (part && part !== f.owner) { if (!setPart(f, part)) { app.doc = JSON.parse(snap); return; } carry.forEach((x) => { x.owner = part; }); }
+  const after = JSON.parse(JSON.stringify({ ...app.doc, features: next }));
+  app.doc = JSON.parse(snap); mutate(() => { app.doc.features = after.features; app.selectedId = id; });
+  if (part && app.collapsed.delete(part)) store.set('plato.collapsed', [...app.collapsed]);
+}
+$('#history').addEventListener('keydown', (e) => {
+  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return; const li = e.target.closest('li[data-id]'); if (!li) return;
+  e.preventDefault(); const A = app.doc.features; const i = A.findIndex((f) => f.id === li.dataset.id); const j = e.key === 'ArrowUp' ? i - 1 : i + 1; if (j < 0 || j >= A.length) return;
+  moveStep(li.dataset.id, e.key === 'ArrowUp' ? { before: A[j].id } : { after: A[j].id });
+  requestAnimationFrame(() => document.querySelector(`#history li[data-id="${li.dataset.id}"]`)?.focus());
+});
+// drag with mouse, pen or finger on the ⠿ handle
+let drag = null;
+$('#history').addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.grip'); if (!grip || e.button > 0) return; const li = grip.closest('li[data-id]');
+  e.preventDefault(); grip.setPointerCapture(e.pointerId);
+  const r = li.getBoundingClientRect(); const ghost = li.cloneNode(true); ghost.className = 'drag-ghost'; ghost.style.width = r.width + 'px';
+  ghost.style.left = r.left + 'px'; ghost.style.top = r.top + 'px'; document.body.appendChild(ghost);
+  const line = document.createElement('div'); line.className = 'drop-line'; line.hidden = true; document.body.appendChild(line);
+  drag = { id: li.dataset.id, li, ghost, line, dy: e.clientY - r.top, target: null, moved: false, x0: e.clientX, y0: e.clientY };
+  li.classList.add('dragging');
+});
+function dragTarget(x, y) {
+  const el = document.elementFromPoint(x, y); if (!el) return null;
+  if (el.closest('li.newpart')) return { t: { newPart: true }, el: el.closest('li.newpart') };
+  const step = el.closest('#history li[data-id]');
+  if (step && step.dataset.id !== drag.id) { const r = step.getBoundingClientRect(); return { t: y < r.top + r.height / 2 ? { before: step.dataset.id } : { after: step.dataset.id }, el: step, line: y < r.top + r.height / 2 ? r.top : r.bottom, r }; }
+  const gh = el.closest('#history li.grp > .gh'); if (gh) return { t: { into: gh.parentElement.dataset.body }, el: gh };
+  return null;
+}
+window.addEventListener('pointermove', (e) => {
+  if (!drag) return; if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return; drag.moved = true;
+  drag.ghost.style.top = (e.clientY - drag.dy) + 'px';
+  const sc = innerWidth > 900 ? $('#left') : document.scrollingElement; const sr = sc.getBoundingClientRect?.() || { top: 0, bottom: innerHeight };
+  if (e.clientY < sr.top + 40) sc.scrollTop -= 8; else if (e.clientY > sr.bottom - 40) sc.scrollTop += 8;
+  document.querySelectorAll('#history .drop-into').forEach((n) => n.classList.remove('drop-into'));
+  const hit = dragTarget(e.clientX, e.clientY); drag.target = hit?.t || null;
+  if (hit?.line != null) { Object.assign(drag.line.style, { left: hit.r.left + 'px', width: hit.r.width + 'px', top: hit.line - 1 + 'px' }); drag.line.hidden = false; }
+  else { drag.line.hidden = true; hit?.el.classList.add('drop-into'); }
+});
+function endDrag(apply) {
+  if (!drag) return; const d = drag; drag = null;
+  d.ghost.remove(); d.line.remove(); d.li.classList.remove('dragging'); document.querySelectorAll('#history .drop-into').forEach((n) => n.classList.remove('drop-into'));
+  if (apply && d.moved && d.target) moveStep(d.id, d.target);
+}
+window.addEventListener('pointerup', () => endDrag(true)); window.addEventListener('pointercancel', () => endDrag(false));
+window.addEventListener('keydown', (e) => { if (drag && e.key === 'Escape') endDrag(false); }, true);
+// "＋ New part": start one from a box, a cylinder or a sketch
+function newPart(kind) {
+  if (app.mode === 'sketch') exitSketch(); app.selectedId = app.doc.features.at(-1)?.id || null;
+  if (kind === 'sketch') { addFeature('sketch'); app.newPartSketch = app.selectedId; toast('Draw the shape, then Extrude or Revolve it: it becomes a new part.', 'info'); return; }
+  addFeature(kind); const f = app.doc.features.find((x) => x.id === app.selectedId); if (f) { f.mode = 'new'; delete f.body; changed(); renderProps(); }
+}
+$('#history').addEventListener('click', (e) => {
+  const np = e.target.closest('button.np'); if (!np) return;
+  const li = np.closest('li.newpart'); if (li.querySelector('.npm')) { li.querySelector('.npm').remove(); return; }
+  li.insertAdjacentHTML('beforeend', `<div class="npm"><button type="button" data-np="box">▣ Box</button><button type="button" data-np="cylinder">◉ Cylinder</button><button type="button" data-np="sketch">✎ Sketch</button></div>`);
+});
+$('#history').addEventListener('click', (e) => { const b = e.target.closest('[data-np]'); if (b) newPart(b.dataset.np); });
 $('#history').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]'); if (!li) return; const id = li.dataset.id; const act = e.target.closest('[data-act]')?.dataset.act;
   const i = app.doc.features.findIndex((f) => f.id === id);
   if (act === 'del') { if (app.mode === 'sketch' && editor.feature.id === id) exitSketch(); mutate(() => { app.doc.features.splice(i, 1); if (app.selectedId === id) app.selectedId = null; }); renderProps(); return; }
-  if (act === 'up' || act === 'down') { const j = act === 'up' ? i - 1 : i + 1; mutate(() => { const a = app.doc.features; [a[i], a[j]] = [a[j], a[i]]; }); return; }
   if (act === 'dup') { duplicateSketch(app.doc.features[i]); return; }
   if (act === 'sup') { mutate(() => { app.doc.features[i].suppressed = !app.doc.features[i].suppressed; }); return; }
   if (app.mode === 'sketch' && editor.feature.id !== id) exitSketch();
@@ -555,7 +654,11 @@ function renderProps() {
       const sk = app.doc.features.find((x) => x.id === f.sketchId)?.sketch; const lines = sk ? sk.lines : [];
       return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="y" ${v === 'y' ? 'selected' : ''}>Sketch’s vertical axis (through the origin)</option><option value="x" ${v === 'x' ? 'selected' : ''}>Sketch’s horizontal axis (through the origin)</option>${lines.map((l, k) => `<option value="${l.id}" ${v === l.id ? 'selected' : ''}>Line ${k + 1}${l.construction ? ' (construction)' : ''}</option>`).join('')}</select><small class="muted">The shape must stay on one side of the axis.</small></label>`;
     }
-    if (fd.kind === 'body') { const names = app.meshes.map((m) => m.name); return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">Latest body</option>${app.meshes.map((m) => `<option value="${esc(m.name)}" ${v === m.name ? 'selected' : ''}>${esc(m.label || m.name)}</option>`).join('')}</select></label>`; }
+    if (fd.kind === 'body') {
+      const names = [...new Set([...app.meshes.map((m) => m.name), ...app.knownBodies.keys(), ...(v && v !== 'last' ? [v] : [])])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const first = f.mode === 'cut' ? 'Every part it touches' : 'Latest part';
+      return `<label class="fld" for="${id}"><span>${fd.label}</span><select id="${id}" data-k="${fd.k}"><option value="last">${first}</option>${names.map((n) => `<option value="${esc(n)}" ${v === n ? 'selected' : ''}>${esc(bodyLabel(n))}</option>`).join('')}</select></label>`;
+    }
     return '';
   };
   let extra = '';
