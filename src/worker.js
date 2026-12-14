@@ -7,6 +7,12 @@ import { makeZip } from './zip.js';
 import { matchEdges, matchFace, frameFromFace, makeFaceRef, makeEdgeRef } from './match.js';
 
 let lastBodies = [];
+// Results are remembered per part: a step whose inputs (its settings, the parameters, and the part it works on) haven't
+// changed reuses its stored shape. So editing one part only recalculates that part.
+let shapeCache = new Map(); let meshCache = new Map(); let gen = 0;
+const KEEP_BUILDS = 40, MAX_ENTRIES = 600; // how long unused results stay remembered (turned-off parts, undo)
+function H(...xs) { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (const x of xs) { const t = String(x); for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ 0x9e37, 2246822507); } return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36); }
+const featKey = (f) => { const { name, owner, bodyName, suppressed, ...rest } = f; return JSON.stringify(rest); };
 let quality = { tolerance: 0.03, angularTolerance: 0.15 };
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -197,6 +203,16 @@ export function build(doc) {
   else if (doc.quality === 'draft') quality = { tolerance: 0.1, angularTolerance: 0.35 };
   else quality = { tolerance: 0.03, angularTolerance: 0.15 };
   const bodies = []; const results = []; const sketches = {}; let bodyCounter = 0;
+  const scopeKey = JSON.stringify(scope) + '|' + JSON.stringify(quality);
+  gen++;
+  const cached = (key, make) => {
+    let e = shapeCache.get(key);
+    if (!e) { try { e = { v: make() }; } catch (err) { e = { err }; } shapeCache.set(key, e); } // failures are remembered too
+    e.gen = gen; if (e.err) throw e.err; return e.v;
+  };
+  const hidden = new Set(doc.hiddenBodies || []); const labels = doc.bodyLabels || {};
+  const defaultName = /^(Extrude|Revolve|Box|Cylinder|Block|Cut|Sketch) ?\d*$/;
+  const labelFor = (name, f) => labels[name] || ((f.name || '').trim() && !defaultName.test(f.name.trim()) ? f.name.trim() : name);
   const targetBody = (f) => {
     if (!bodies.length) throw new Error('There is no solid yet. Start with an extrude, box or cylinder.');
     const i = f.body != null && f.body !== '' && f.body !== 'last' ? bodies.findIndex((b) => b.name === f.body) : bodies.length - 1;
@@ -204,12 +220,21 @@ export function build(doc) {
     return i;
   };
   const overlaps = (a, b) => { const A = boundsOf(a), B = boundsOf(b); return [0, 1, 2].every((k) => A[0][k] <= B[1][k] + 1e-6 && B[0][k] <= A[1][k] + 1e-6); };
-  const addSolid = (f, solid) => {
-    const mode = f.mode || 'add';
-    if (mode === 'new' || (!bodies.length && mode === 'add')) { bodies.push({ name: `Body ${++bodyCounter}`, label: (f.name || '').trim() || `Body ${bodyCounter}`, shape: solid }); return [bodies[bodies.length - 1].name]; }
-    if (mode === 'add') { const i = targetBody(f); bodies[i].shape = bodies[i].shape.fuse(solid); return [bodies[i].name]; }
+  // make() builds the new solid; it only runs when the result isn't remembered yet
+  const addSolid = (f, make, toolSig) => {
+    const mode = f.mode || 'add'; let tool = null; const getTool = () => (tool ??= make());
+    if (mode === 'new' || (!bodies.length && mode === 'add')) {
+      const name = `Body ${++bodyCounter}`; const sig = H('new', toolSig);
+      bodies.push({ name, label: labelFor(name, f), shape: cached(sig, getTool), sig }); return [name];
+    }
+    if (mode === 'add') { const b = bodies[targetBody(f)]; const sig = H(b.sig, 'add', toolSig); b.shape = cached(sig, () => b.shape.fuse(getTool())); b.sig = sig; return [b.name]; }
     if (!bodies.length) throw new Error('Nothing to cut from yet.');
-    const hit = []; for (const b of bodies) if (overlaps(b.shape, solid)) { b.shape = b.shape.cut(solid); hit.push(b.name); }
+    const hit = [];
+    for (const b of bodies) {
+      const sig = H(b.sig, 'cut', toolSig);
+      const e = cached(sig, () => (overlaps(b.shape, getTool()) ? { hit: true, shape: b.shape.cut(getTool()) } : { hit: false }));
+      if (e.hit) { b.shape = e.shape; b.sig = sig; hit.push(b.name); }
+    }
     return hit;
   };
   const stopAt = doc.rollback ?? Infinity;
@@ -217,6 +242,11 @@ export function build(doc) {
     const f = doc.features[fi];
     if (fi >= stopAt) { results.push({ id: f.id, state: 'rolled' }); continue; }
     if (f.suppressed) { results.push({ id: f.id, state: 'suppressed' }); continue; }
+    if (f.owner && hidden.has(f.owner)) { // part turned off: skip its steps, but keep the part numbering the same
+      if (f.mode === 'new' || (!bodies.length && bodyCounter === 0 && ['extrude', 'revolve', 'box', 'cylinder'].includes(f.type) && (f.mode || 'add') === 'add')) bodyCounter++;
+      results.push({ id: f.id, state: 'hidden', bodies: [f.owner] }); continue;
+    }
+    const fkey = featKey(f);
     try {
       if (f.type === 'sketch') {
         const sk = JSON.parse(JSON.stringify(f.sketch));
@@ -224,7 +254,7 @@ export function build(doc) {
         if (f.plane === 'face') {
           const ref = f.face; if (!ref) throw new Error('Pick a face for this sketch.');
           const bi = bodies.findIndex((b) => b.name === ref.body);
-          if (bi < 0) throw new Error(`The body this sketch sits on (${ref.body}) isn’t there at this point.`);
+          if (bi < 0) throw new Error(hidden.has(ref.body) ? `This sketch sits on ${labels[ref.body] || ref.body}, which is turned off.` : `The body this sketch sits on (${ref.body}) isn’t there at this point.`);
           const tp = topology(bodies[bi].shape); const idx = matchFace(ref, tp.finfo, boundsOf(bodies[bi].shape));
           if (idx < 0) throw new Error('Can’t find the face this sketch was on any more. Select the sketch and pick a face again.');
           const fc = tp.finfo[idx]; frame = frameFromFace(fc.center, fc.normal);
@@ -237,7 +267,7 @@ export function build(doc) {
         const st = solveSketch(sk, scope);
         if (!st.ok) throw new Error('The sketch constraints can’t all be satisfied. Open the sketch to fix it.');
         const dimErr = Object.values(st.dimErrors)[0]; if (dimErr) throw new Error('A dimension has a problem: ' + dimErr);
-        sketches[f.id] = { sk, frame };
+        sketches[f.id] = { sk, frame, sig: H(fkey, scopeKey, f.plane === 'face' ? bodies.find((b) => b.name === f.face.body)?.sig : '') };
         results.push({ id: f.id, state: 'ok', dof: st.dof, frame, refPts, outline, faceRef, bodies: f.plane === 'face' ? [f.face.body] : [] });
       } else if (f.type === 'extrude') {
         const s = sketches[f.sketchId];
@@ -247,7 +277,7 @@ export function build(doc) {
         const cr = f.corner ? v(f.corner, 'Round corners') : 0; if (cr < 0) throw new Error('Round corners can’t be negative');
         let taper = 1;
         if (!f.throughAll && f.taper != null && String(f.taper).trim() !== '') { taper = v(f.taper, 'Top size') / 100; if (taper < 0) throw new Error('Top size can’t be negative'); if (taper > 10) throw new Error('Top size is too big (max 1000%)'); }
-        const fr = s.frame; let dr = profileDrawing(s.sk);
+        const make = () => { const fr = s.frame; let dr = profileDrawing(s.sk);
         const tapered = Math.abs(taper - 1) > 1e-9;
         // a taper scales around the middle of the shape: move that middle onto the plane origin first
         let c2 = [0, 0]; if (tapered) { const bb = dr.boundingBox.bounds; c2 = [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2]; dr = dr.translate(-c2[0], -c2[1]); }
@@ -262,7 +292,7 @@ export function build(doc) {
         if (sym && tapered) solid = piece(-d / 2, d, taper); // symmetric + taper: grows from one end to the other
         else if (sym) solid = piece(-d / 2, d, 1);
         else solid = piece(0, rev ? -d : d, taper);
-        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
+        return solid; }; results.push({ id: f.id, state: 'ok', bodies: addSolid(f, make, H(fkey, s.sig, scopeKey)) });
       } else if (f.type === 'revolve') {
         const s = sketches[f.sketchId];
         if (!s) throw new Error('Pick a sketch to revolve (it must come before this step and work).');
@@ -281,11 +311,11 @@ export function build(doc) {
           else for (const q of g.pts) sd.push((q[0] - P[0]) * R[0] + (q[1] - P[1]) * R[1]);
         }
         if (Math.min(...sd) < -1e-6 && Math.max(...sd) > 1e-6) throw new Error('The shape crosses the axis. Keep it on one side of the axis (it may touch it).');
-        const dr = profileDrawing(sk2);
+        const make = () => { const dr = profileDrawing(sk2);
         const fr = s.frame; const O = to3(fr, P[0], P[1]); const Dir = norm([0, 1, 2].map((k) => fr.x[k] * D[0] + fr.y[k] * D[1]));
         let solid = null;
         for (const face of sketchFaces(dr.sketchOnPlane(plane(fr)))) { const part = r.revolution(face, O, Dir, ang); solid = solid ? solid.fuse(part) : part; }
-        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
+        return solid; }; results.push({ id: f.id, state: 'ok', bodies: addSolid(f, make, H(fkey, s.sig, scopeKey)) });
       } else if (f.type === 'box') {
         const sx = v(f.sx, 'Width'), sy = v(f.sy, 'Depth'), sz = v(f.sz, 'Height');
         if (sx <= 0 || sy <= 0 || sz <= 0) throw new Error('Sizes must be more than 0');
@@ -293,44 +323,52 @@ export function build(doc) {
         const ox = f.centered ? x - sx / 2 : x, oy = f.centered ? y - sy / 2 : y;
         const cr = f.corner ? v(f.corner, 'Round corners') : 0;
         if (cr > 0 && cr * 2 >= Math.min(sx, sy) - 1e-9) throw new Error('Round corners must be less than half the width and depth.');
-        let solid = r.makeBox([ox, oy, z], [ox + sx, oy + sy, z + sz]);
+        const make = () => { let solid = r.makeBox([ox, oy, z], [ox + sx, oy + sy, z + sz]);
         solid = roundSides(solid, cr, [0, 0, z], [0, 0, 1], sz);
         solid = placeRotation(solid, f, v, [x, y, z]);
-        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
+        return solid; }; results.push({ id: f.id, state: 'ok', bodies: addSolid(f, make, H(fkey, scopeKey)) });
       } else if (f.type === 'cylinder') {
         const dia = v(f.d, 'Diameter'), h = v(f.h, 'Height');
         if (dia <= 0 || h <= 0) throw new Error('Sizes must be more than 0');
         const base = [v(f.x || 0, 'X'), v(f.y || 0, 'Y'), v(f.z || 0, 'Z')];
-        const solid = placeRotation(r.makeCylinder(dia / 2, h, base, [0, 0, 1]), f, v, base);
-        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, solid) });
+        const make = () => placeRotation(r.makeCylinder(dia / 2, h, base, [0, 0, 1]), f, v, base);
+        results.push({ id: f.id, state: 'ok', bodies: addSolid(f, make, H(fkey, scopeKey)) });
       } else if (f.type === 'shell') {
         const i = targetBody(f); const t = v(f.thickness, 'Wall');
         if (t <= 0) throw new Error('Wall must be more than 0');
-        bodies[i].shape = shellSolid(bodies[i].shape, t, f.open || 'top');
+        { const b = bodies[i]; const sig = H(b.sig, fkey, scopeKey); b.shape = cached(sig, () => shellSolid(b.shape, t, f.open || 'top')); b.sig = sig; }
         results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name] });
       } else if (f.type === 'fillet' || f.type === 'chamfer') {
         const i = targetBody(f); const dd = v(f.radius, f.type === 'fillet' ? 'Radius' : 'Distance');
         if (dd <= 0) throw new Error('Must be more than 0');
-        const sh = bodies[i].shape; const tp = topology(sh); const bb = boundsOf(sh);
-        let idx, newPicks;
-        if (f.edges === 'pick') {
-          const picks = f.picks || []; if (!picks.length) throw new Error('No edges picked yet. Click “Pick edges in 3D”, then click edges.');
-          idx = matchEdges(picks, tp.einfo, bb);
-          const lost = idx.filter((x) => x < 0).length;
-          if (lost) throw new Error(`${lost} of the picked edges can’t be found after the change. Pick them again.`);
-          newPicks = idx.map((k) => makeEdgeRef(tp.einfo[k], bb));
-        } else idx = groupEdges(tp, bb, f.edges || 'vertical');
-        if (!idx.length) throw new Error('No edges match this choice.');
-        const hs = new Set(idx.map((k) => tp.edges[k].hashCode)); const fn = (e) => (hs.has(e.hashCode) ? dd : null);
-        bodies[i].shape = f.type === 'fillet' ? sh.fillet(fn) : sh.chamfer(fn);
-        results.push({ id: f.id, state: 'ok', bodies: [bodies[i].name], picks: f.edges === 'pick' ? newPicks : undefined });
+        const b = bodies[i]; const sig = H(b.sig, fkey, scopeKey);
+        const e = cached(sig, () => {
+          const sh = b.shape; const tp = topology(sh); const bb = boundsOf(sh);
+          let idx, newPicks;
+          if (f.edges === 'pick') {
+            const picks = f.picks || []; if (!picks.length) throw new Error('No edges picked yet. Click “Pick edges in 3D”, then click edges.');
+            idx = matchEdges(picks, tp.einfo, bb);
+            const lost = idx.filter((x) => x < 0).length;
+            if (lost) throw new Error(`${lost} of the picked edges can’t be found after the change. Pick them again.`);
+            newPicks = idx.map((k) => makeEdgeRef(tp.einfo[k], bb));
+          } else idx = groupEdges(tp, bb, f.edges || 'vertical');
+          if (!idx.length) throw new Error('No edges match this choice.');
+          const hs = new Set(idx.map((k) => tp.edges[k].hashCode)); const fn = (ed) => (hs.has(ed.hashCode) ? dd : null);
+          return { shape: f.type === 'fillet' ? sh.fillet(fn) : sh.chamfer(fn), picks: newPicks };
+        });
+        b.shape = e.shape; b.sig = sig;
+        results.push({ id: f.id, state: 'ok', bodies: [b.name], picks: f.edges === 'pick' ? e.picks : undefined });
       } else results.push({ id: f.id, state: 'ok' });
     } catch (e) {
       results.push({ id: f.id, state: 'error', error: niceError(e, f) });
     }
   }
   lastBodies = bodies;
-  const meshes = bodies.map((b) => meshBody(b));
+  const meshes = bodies.map((b) => { const k = H(b.sig, JSON.stringify(quality)); let e = meshCache.get(k); if (!e) { e = { v: meshBody(b) }; meshCache.set(k, e); } e.gen = gen; return { ...e.v, name: b.name, label: b.label }; });
+  for (const c of [shapeCache, meshCache]) { // forget results unused for a while, oldest first
+    for (const [k, e] of c) if (gen - e.gen > KEEP_BUILDS) c.delete(k);
+    if (c.size > MAX_ENTRIES) [...c.entries()].sort((a, b) => a[1].gen - b[1].gen).slice(0, c.size - MAX_ENTRIES).forEach(([k]) => c.delete(k));
+  }
   return { results, meshes, paramErrors, scope };
 }
 
@@ -433,8 +471,8 @@ if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof self.
     await ready;
     if (msg.type === 'build') {
       const t0 = performance.now(); const out = build(msg.doc);
-      const transfer = out.meshes.flatMap((m) => [m.vertices.buffer, m.normals.buffer, m.triangles.buffer, m.lines.buffer, m.faceGroups.buffer, m.edgeGroups.buffer]);
-      postMessage({ type: 'built', id: msg.id, ...out, ms: performance.now() - t0 }, transfer);
+      // meshes are copied, not transferred: the worker keeps them to reuse for parts that didn't change
+      postMessage({ type: 'built', id: msg.id, ...out, ms: performance.now() - t0 });
     } else if (msg.type === 'faceOutline') {
       postMessage({ type: 'outline', id: msg.id, loops: faceOutline(msg.body, msg.face) });
     } else if (msg.type === 'section') {

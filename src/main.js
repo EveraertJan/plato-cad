@@ -153,7 +153,8 @@ function applyBuild(m) {
   const hidden = new Set(app.doc.hiddenBodies || []); m.meshes.forEach((x) => { x.hidden = hidden.has(x.name); });
   viewer.setMeshes(m.meshes, { ghost: app.mode === 'sketch' });
   if (!app.fitted && m.meshes.length) { app.fitted = true; viewer.view('iso'); }
-  syncRefs(m.results);
+  syncRefs(m.results); assignOwners();
+  m.meshes.forEach((x) => { app.knownBodies.set(x.name, { label: x.label, bounds: x.bounds }); });
   if (app.pick?.kind === 'edge') viewer.setPicked(currentPicks());
   if (app.enterAfterBuild) { const id = app.enterAfterBuild; app.enterAfterBuild = null; if (app.results[id]?.state === 'ok') enterSketch(id); }
   if (app.mode === 'sketch' && editor.feature) { editor.outline = app.results[editor.feature.id]?.outline || null; editor.camera(); editor.render(); }
@@ -381,24 +382,90 @@ function updateSketchToolbar() {
 }
 
 // ---------------------------------------------------------------- rendering: history, params, props
+// Which part does each step belong to? A step that changes exactly one part belongs to it; a sketch belongs
+// to the part its extrude or revolve made. Stored on the step (f.owner), so a turned-off part's steps stay grouped
+// and the engine can skip them.
+app.knownBodies = new Map();
+app.collapsed = new Set(store.get('plato.collapsed') || []);
+function assignOwners() {
+  const parts = new Map();
+  for (const f of app.doc.features) { const r = app.results[f.id]; if (r && (r.state === 'ok' || r.state === 'hidden') && f.type !== 'sketch') parts.set(f.id, new Set(r.bodies || [])); }
+  for (const f of app.doc.features) {
+    if (f.type !== 'sketch') continue; const r = app.results[f.id]; if (!r || (r.state !== 'ok' && r.state !== 'hidden')) continue;
+    const users = app.doc.features.filter((x) => (x.type === 'extrude' || x.type === 'revolve') && x.sketchId === f.id && parts.has(x.id));
+    const p = new Set(); users.forEach((u) => parts.get(u.id).forEach((b) => p.add(b)));
+    if (!users.length) (r.bodies || []).forEach((b) => p.add(b));
+    parts.set(f.id, p);
+  }
+  let changed = false; const someOff = (app.doc.hiddenBodies || []).length > 0;
+  for (const f of app.doc.features) {
+    if (!parts.has(f.id)) continue; const p = parts.get(f.id); const own = p.size === 1 ? [...p][0] : undefined;
+    if (someOff && 'owner' in f) continue; // while a part is off, a cut only sees the parts that are on: keep the grouping as it was
+    const want = own ?? null; // null = shared by several parts (or none): stays in its own place
+    if (f.owner !== want) { f.owner = want; changed = true; }
+  }
+  if (changed) store.set('plato.doc', app.doc);
+}
+const bodyLabel = (name) => app.doc.bodyLabels?.[name] || app.knownBodies.get(name)?.label || name;
 function renderHistory() {
   const list = $('#history');
   if (!app.doc.features.length) { list.innerHTML = '<li class="empty">Nothing yet. Start with <b>＋ Sketch</b>.</li>'; return; }
-  // which parts does each step belong to? a sketch belongs to the parts its extrudes made or changed
-  const hidden = new Set(app.doc.hiddenBodies || []); const partsOf = new Map();
-  for (const f of app.doc.features) partsOf.set(f.id, new Set(app.results[f.id]?.bodies || []));
-  for (const f of app.doc.features) if ((f.type === 'extrude' || f.type === 'revolve') && partsOf.has(f.sketchId)) for (const b of partsOf.get(f.id)) partsOf.get(f.sketchId).add(b);
-  const isHidden = (f) => { const ps = partsOf.get(f.id); return hidden.size > 0 && ps.size > 0 && [...ps].every((b) => hidden.has(b)); };
-  list.innerHTML = app.doc.features.map((f, i) => {
-    const r = app.results[f.id]; const t = TYPES[f.type];
-    let note = isHidden(f) ? '<div class="note">part hidden</div>' : '';
+  const hidden = new Set(app.doc.hiddenBodies || []); const feats = app.doc.features;
+  const stepLi = (f, i) => {
+    const r = app.results[f.id]; const t = TYPES[f.type]; const off = f.owner && hidden.has(f.owner);
+    let note = '';
     if (r?.state === 'error') note = `<div class="note err">${esc(r.error)}</div>`;
-    else if (f.type === 'sketch' && !note) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
-    const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', isHidden(f) ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
-    return `<li class="${cls}" data-id="${f.id}" tabindex="0"${isHidden(f) ? ` title="Belongs to a hidden part: ${esc([...partsOf.get(f.id)].join(', '))}"` : ''}><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
-      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === app.doc.features.length - 1 ? 'disabled' : ''}>↓</button>${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
-  }).join('');
+    else if (f.type === 'sketch' && !off) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
+    const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', off ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
+    return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
+      <span class="acts"><button class="ib" data-act="up" data-min="3" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-act="down" data-min="3" title="Move down" ${i === feats.length - 1 ? 'disabled' : ''}>↓</button>${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
+  };
+  // a part's group appears where its first step is; steps shared by several parts stay in their own place
+  const done = new Set(); let html = '';
+  feats.forEach((f, i) => {
+    if (!f.owner) { html += stepLi(f, i); return; }
+    if (done.has(f.owner)) return; done.add(f.owner);
+    const name = f.owner; const kids = feats.map((g, j) => [g, j]).filter(([g]) => g.owner === name);
+    const off = hidden.has(name); const open = !app.collapsed.has(name) || kids.some(([g]) => g.id === app.selectedId);
+    const kb = app.knownBodies.get(name); const b = kb?.bounds; const size = b && !off ? `${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])}` : off ? 'off · not calculated' : '';
+    const bad = kids.some(([g]) => app.results[g.id]?.state === 'error');
+    html += `<li class="grp ${off ? 'goff' : ''} ${open ? 'open' : ''}" data-body="${esc(name)}">
+      <div class="gh"><button class="ib gcar" data-gact="fold" title="${open ? 'Fold' : 'Unfold'}" aria-expanded="${open}">${open ? '▾' : '▸'}</button>
+        <span class="gn" title="Double-click to rename">${esc(bodyLabel(name))}${bad ? ' <span class="gbad" title="A step in this part has a problem">⚠</span>' : ''}<small>${kids.length} step${kids.length === 1 ? '' : 's'}${size ? ' · ' + size : ''}</small></span>
+        <span class="gacts"><button class="ib" data-gact="ren" title="Rename part">✎</button><button class="ib geye" data-gact="eye" title="${off ? 'Turn this part on' : 'Turn this part off (hidden and not calculated)'}" aria-pressed="${!off}">${off ? '◌' : '◉'}</button></span></div>
+      ${open ? `<ol class="gl">${kids.map(([g, j]) => stepLi(g, j)).join('')}</ol>` : ''}</li>`;
+  });
+  list.innerHTML = html;
 }
+function renameBody(name) {
+  const gn = document.querySelector(`#history li.grp[data-body="${CSS.escape(name)}"] .gn`); if (!gn) return;
+  gn.innerHTML = `<input class="gin" value="${esc(bodyLabel(name))}" aria-label="Part name" spellcheck="false">`;
+  const inp = gn.querySelector('input'); inp.focus(); inp.select(); let done = false;
+  const commit = (ok) => {
+    if (done) return; done = true; const v = inp.value.trim();
+    if (ok && v && v !== bodyLabel(name)) mutate(() => { app.doc.bodyLabels = { ...(app.doc.bodyLabels || {}), [name]: v }; });
+    else renderHistory();
+  };
+  inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') commit(true); if (e.key === 'Escape') commit(false); });
+  inp.addEventListener('blur', () => commit(true)); inp.addEventListener('click', (e) => e.stopPropagation());
+}
+function toggleBody(name) {
+  const h = new Set(app.doc.hiddenBodies || []); h.has(name) ? h.delete(name) : h.add(name);
+  mutate(() => { app.doc.hiddenBodies = [...h]; });
+}
+$('#history').addEventListener('click', (e) => {
+  const g = e.target.closest('[data-gact]'); const grp = e.target.closest('li.grp');
+  if (!grp || e.target.closest('li[data-id]')) return;
+  const name = grp.dataset.body; const act = g?.dataset.gact;
+  if (act === 'eye') { toggleBody(name); return; }
+  if (act === 'ren') { renameBody(name); return; }
+  if (e.target.closest('input')) return;
+  const fold = () => { app.collapsed.has(name) ? app.collapsed.delete(name) : app.collapsed.add(name); store.set('plato.collapsed', [...app.collapsed]); renderHistory(); };
+  clearTimeout(app.foldTimer);
+  if (act === 'fold') { fold(); return; }
+  if (e.target.closest('.gn')) { if (e.detail >= 2) { renameBody(name); return; } app.foldTimer = setTimeout(fold, 260); return; } // wait: it may be a double-click to rename
+  fold();
+});
 $('#history').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]'); if (!li) return; const id = li.dataset.id; const act = e.target.closest('[data-act]')?.dataset.act;
   const i = app.doc.features.findIndex((f) => f.id === id);
@@ -591,7 +658,7 @@ function statusBar() {
   if (!engineReady) { el.textContent = 'Loading the geometry engine… you can already start sketching.'; return; }
   if (errs.length) { el.innerHTML = `<span class="dot err"></span> “${esc(errs[0].name)}” has a problem: ${esc(app.results[errs[0].id].error)}`; return; }
   if (!app.meshes.length) { el.textContent = 'No solid yet. Sketch a closed shape, then Extrude it.'; return; }
-  const vis = app.meshes.filter((m) => !m.hidden); if (!vis.length) { el.textContent = 'All parts are hidden. Show them again under Bodies.'; return; }
+  const vis = app.meshes.filter((m) => !m.hidden); if (!vis.length) { el.textContent = 'All parts are turned off. Turn one back on with ◌ in the History list.'; return; }
   const b = vis.reduce((a, m) => [[Math.min(a[0][0], m.bounds[0][0]), Math.min(a[0][1], m.bounds[0][1]), Math.min(a[0][2], m.bounds[0][2])], [Math.max(a[1][0], m.bounds[1][0]), Math.max(a[1][1], m.bounds[1][1]), Math.max(a[1][2], m.bounds[1][2])]], [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
   el.innerHTML = `<span class="dot ok"></span> Size <b>${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])} mm</b> <span class="muted">(X × Y × Z) · rebuilt in ${Math.round(app.buildMs)} ms</span>`;
 }
