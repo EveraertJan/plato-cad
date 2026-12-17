@@ -137,6 +137,13 @@ h3:first-child{margin-top:2px}
 #history .np:hover{border-style:solid}
 #history .npm{display:flex;gap:6px;margin-top:6px}#history .npm button{flex:1;white-space:nowrap;font-size:13px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font:inherit;padding:6px 4px;cursor:pointer}
 #history .npm button:hover{background:var(--ink);color:var(--bg)}
+#history li.grp.ghost .gh{cursor:pointer;color:var(--muted);border-top:1px dotted var(--ink)}
+#history li.grp.ghost .gn{font-weight:400}#history li.grp.ghost:hover .gn{color:var(--ink);text-decoration:underline;text-decoration-style:dotted}
+#history li.grp.active>.gh{border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);margin-bottom:2px}
+#history li.grp.active .gl{border-left:0;margin-left:0;padding-left:0}
+#history .gcar{display:inline-block;width:18px;text-align:center;font-size:11px}
+#history .newpart{display:flex;flex-direction:column;gap:6px;padding-top:8px}#history .np.paste{border-style:solid}
+#history .note:not(.err):not(.free){color:var(--muted);font-size:12px}
 #history .acts{display:flex;opacity:0}#history li:hover .acts,#history li.sel .acts{opacity:1}
 .note{font-size:12px;margin-top:2px}.note.free{color:var(--muted);text-decoration:underline dotted 1px;text-underline-offset:3px}.note.err{color:var(--ink)}.note.err::before{content:'⚠ '}
 .empty{color:var(--muted);padding:6px 2px;font-size:13px}

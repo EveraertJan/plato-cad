@@ -32,21 +32,21 @@ const DEFAULTS = {
   chamfer: () => ({ radius: '1', edges: 'top', body: 'last' }),
 };
 const EDGE_OPTS = [['pick', 'Pick in 3D', 2], ['vertical', 'Vertical'], ['top', 'Top'], ['bottom', 'Bottom'], ['all', 'All']];
-const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New part', 2]];
+const MODE_OPTS = [['add', 'Add'], ['cut', 'Cut'], ['new', 'New part', 99]];
 const FIELDS = {
   sketch: [{ k: 'plane', label: 'Plane', kind: 'seg', opts: [['XY', 'Top'], ['XZ', 'Front'], ['YZ', 'Right'], ['face', 'On a face', 2]] }, { k: 'offset', label: 'Offset from plane', kind: 'expr', min: 3 },
     { k: 'shiftX', label: 'Move sideways (sketch X)', kind: 'expr', min: 2 }, { k: 'shiftY', label: 'Move up/down (sketch Y)', kind: 'expr', min: 2, hint: 'Moves the whole sketch; its own constraints stay as they are.' },
     { k: 'rx', label: 'Tilt around sketch X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Tilt around sketch Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Turn in its plane', kind: 'expr', unit: '°', min: 2, hint: 'Turns the whole sketch around its own origin (the 0,0 point after offset and moving): first the tilts, then the turn.' }],
-  extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
+  extrude: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS, min: 2 }, { k: 'body', label: 'Part', kind: 'body', min: 99 }, { k: 'distance', label: 'Distance', kind: 'expr', show: (f) => !f.throughAll },
     { k: 'direction', label: 'Direction', kind: 'seg', opts: [['normal', 'One way'], ['reverse', 'Other way'], ['symmetric', 'Both ways']], show: (f) => !f.throughAll }, { k: 'throughAll', label: 'Through all', kind: 'check', min: 2, show: (f) => f.mode === 'cut' },
     { k: 'corner', label: 'Round corners (radius)', kind: 'expr', min: 2 },
     { k: 'taper', label: 'Taper: size of the far end', kind: 'expr', unit: '%', min: 2, show: (f) => !f.throughAll, hint: '100 = straight walls · 50 = half size · 0 = a point (pyramid or cone)' }],
-  revolve: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'axis', label: 'Axis', kind: 'axis' }, { k: 'angle', label: 'Angle', kind: 'expr', unit: '°', hint: '360 = all the way round' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
-  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the box around its position point (the corner, or the center when centered). First X, then Y, then Z.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
-  cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the cylinder around the center of its bottom. Rotate X or Y by 90 to lay it on its side.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 3, show: (f) => (f.mode || 'add') !== 'new' }],
-  shell: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['topbottom', 'Top and bottom (a tube)'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
-  fillet: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
-  chamfer: [{ k: 'body', label: 'Body', kind: 'body', min: 3 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
+  revolve: [{ k: 'sketchId', label: 'Sketch', kind: 'sketch' }, { k: 'axis', label: 'Axis', kind: 'axis' }, { k: 'angle', label: 'Angle', kind: 'expr', unit: '°', hint: '360 = all the way round' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 99 }],
+  box: [{ k: 'sx', label: 'Width (X)', kind: 'expr' }, { k: 'sy', label: 'Depth (Y)', kind: 'expr' }, { k: 'sz', label: 'Height (Z)', kind: 'expr' }, { k: 'x', label: 'Position X', kind: 'expr' }, { k: 'y', label: 'Position Y', kind: 'expr' }, { k: 'z', label: 'Position Z', kind: 'expr' }, { k: 'corner', label: 'Round corners (radius)', kind: 'expr' }, { k: 'centered', label: 'Centered on X/Y position', kind: 'check' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the box around its position point (the corner, or the center when centered). First X, then Y, then Z.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 99 }],
+  cylinder: [{ k: 'd', label: 'Diameter', kind: 'expr' }, { k: 'h', label: 'Height', kind: 'expr' }, { k: 'x', label: 'Center X', kind: 'expr' }, { k: 'y', label: 'Center Y', kind: 'expr' }, { k: 'z', label: 'Bottom Z', kind: 'expr' }, { k: 'rx', label: 'Rotate around X', kind: 'expr', unit: '°', min: 2 }, { k: 'ry', label: 'Rotate around Y', kind: 'expr', unit: '°', min: 2 }, { k: 'rz', label: 'Rotate around Z', kind: 'expr', unit: '°', min: 2, hint: 'Turns the cylinder around the center of its bottom. Rotate X or Y by 90 to lay it on its side.' }, { k: 'mode', label: 'Type', kind: 'seg', opts: MODE_OPTS }, { k: 'body', label: 'Part', kind: 'body', min: 99 }],
+  shell: [{ k: 'body', label: 'Part', kind: 'body', min: 99 }, { k: 'thickness', label: 'Wall thickness', kind: 'expr' }, { k: 'open', label: 'Open face', kind: 'select', opts: [['top', 'Top'], ['bottom', 'Bottom'], ['topbottom', 'Top and bottom (a tube)'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']] }],
+  fillet: [{ k: 'body', label: 'Part', kind: 'body', min: 99 }, { k: 'radius', label: 'Radius', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
+  chamfer: [{ k: 'body', label: 'Part', kind: 'body', min: 99 }, { k: 'radius', label: 'Distance', kind: 'expr' }, { k: 'edges', label: 'Edges', kind: 'seg', opts: EDGE_OPTS }],
 };
 const SK_TOOLS = [
   { id: 'select', label: 'Select', key: 'S', min: 1, tip: 'Select things to constrain them. Drag points and lines to move them.', touch: 'Tap things to select them, then pick a constraint or Dimension. Drag to move; pinch with two fingers to zoom and pan. Tap with two fingers to undo.' },
@@ -166,9 +166,10 @@ function applyBuild(m) {
   }
   app.meshes = m.meshes; app.buildMs = m.ms;
   const hidden = new Set(app.doc.hiddenBodies || []); m.meshes.forEach((x) => { x.hidden = hidden.has(x.name); });
-  viewer.setMeshes(m.meshes, { ghost: app.mode === 'sketch' });
+  app.meshes = m.meshes; showGhosts();
   if (!app.fitted && m.meshes.length) { app.fitted = true; viewer.view('iso'); }
   syncRefs(m.results); assignOwners();
+  if (app.newPartPending) { const made = partIds().find((id) => app.doc.features.find((f) => f.id === id)?.sketchId && app.doc.features.find((f) => f.id === id).sketchId === app.newPartSketchDone); if (made) { app.activePart = made; app.newPartPending = false; store.set('plato.active', made); } }
   m.meshes.forEach((x) => { app.knownBodies.set(x.name, { label: x.label, bounds: x.bounds }); });
   if (app.pick?.kind === 'edge') viewer.setPicked(currentPicks());
   if (app.enterAfterBuild) { const id = app.enterAfterBuild; app.enterAfterBuild = null; if (app.results[id]?.state === 'ok') enterSketch(id); }
@@ -299,8 +300,11 @@ const newFid = () => 'f' + Math.random().toString(36).slice(2, 8);
 function addFeature(type) {
   if (app.mode === 'sketch') exitSketch();
   const f = { id: newFid(), type, name: nextName(type), ...DEFAULTS[type]() };
-  const idx = app.selectedId ? app.doc.features.findIndex((x) => x.id === app.selectedId) + 1 : app.doc.features.length;
-  if (type === 'extrude' || type === 'revolve') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; if (f.sketchId && f.sketchId === app.newPartSketch) { f.mode = 'new'; app.newPartSketch = null; } }
+  const act = activePart(); const A = app.doc.features; const sel = A.find((x) => x.id === app.selectedId);
+  const lastOfPart = act ? [...A].reverse().find((x) => partOfStep(x) === act) : null;
+  const idx = sel && (!act || inActive(sel, act)) ? A.indexOf(sel) + 1 : lastOfPart ? A.indexOf(lastOfPart) + 1 : A.length;
+  if (act) { f.part = act; if (['extrude', 'revolve', 'box', 'cylinder', 'shell', 'fillet', 'chamfer'].includes(type)) f.body = act; }
+  if (type === 'extrude' || type === 'revolve') { const sk = app.doc.features.slice(0, idx).filter((x) => x.type === 'sketch').pop(); f.sketchId = sk?.id || ''; if (!app.doc.features.some((x) => x.type === 'extrude' || x.type === 'box' || x.type === 'cylinder')) f.mode = 'add'; if (f.sketchId && f.sketchId === app.newPartSketch) { f.mode = 'new'; delete f.body; delete f.part; app.newPartSketchDone = f.sketchId; app.newPartSketch = null; } }
   mutate(() => { app.doc.features.splice(idx, 0, f); app.selectedId = f.id; });
   renderProps();
   if (type === 'sketch') enterSketch(f.id);
@@ -409,7 +413,7 @@ function assignOwners() {
     if (f.type !== 'sketch') continue; const r = app.results[f.id]; if (!r || (r.state !== 'ok' && r.state !== 'hidden')) continue;
     const users = app.doc.features.filter((x) => (x.type === 'extrude' || x.type === 'revolve') && x.sketchId === f.id && parts.has(x.id));
     const p = new Set(); users.forEach((u) => parts.get(u.id).forEach((b) => p.add(b)));
-    if (!users.length) (r.bodies || []).forEach((b) => p.add(b));
+    if (!users.length) { if (f.part && partIds().includes(f.part)) p.add(f.part); else (r.bodies || []).forEach((b) => p.add(b)); }
     parts.set(f.id, p);
   }
   let changed = false; const someOff = (app.doc.hiddenBodies || []).length > 0;
@@ -427,35 +431,64 @@ function partNumber(name) {
 }
 const SOLID_TYPES = ['extrude', 'revolve', 'box', 'cylinder'];
 const bodyLabel = (name) => app.doc.bodyLabels?.[name] || app.knownBodies.get(name)?.label || partNumber(name);
+// ---------------------------------------------------------------- parts: you always work in one part (the active part)
+// The History shows the active part's steps; every other part is one ghost line. Click a ghost line to work on that part.
+function partIds() { // in the order they are made
+  const made = []; for (const f of app.doc.features) if (SOLID_TYPES.includes(f.type) && ((f.mode || 'add') === 'new' || ((f.mode || 'add') === 'add' && !made.length))) made.push(f.id);
+  return made;
+}
+app.activePart = store.get('plato.active', null);
+function activePart() { const ids = partIds(); if (app.activePart === null && app.newPartPending) return null; return ids.includes(app.activePart) ? app.activePart : ids.at(-1) ?? null; }
+const partOfStep = (f) => f.owner || f.part || (f.type !== 'sketch' && f.body && f.body !== 'last' ? f.body : null);
+function inActive(f, act) {
+  const p = partOfStep(f); if (p) return p === act;
+  const r = app.results[f.id]; if (r?.bodies?.includes(act)) return true; // a shared cut that touches this part
+  return act === null || !(r?.bodies?.length); // loose steps (an unused sketch, …) show in the part you're working on
+}
+function activatePart(id) {
+  if (app.mode === 'sketch') exitSketch();
+  app.activePart = id; app.newPartPending = false; store.set('plato.active', id);
+  const sel = app.doc.features.find((f) => f.id === app.selectedId); if (sel && !inActive(sel, id)) { app.selectedId = null; renderProps(); }
+  showGhosts(); renderHistory(); showSelectedSketch();
+}
+function showGhosts() { if (!app.meshes) return; const act = activePart(); viewer.setMeshes(app.meshes.map((m) => ({ ...m, ghost: app.meshes.length > 1 && act && m.name !== act })), { ghost: app.mode === 'sketch' }); }
 function renderHistory() {
   const list = $('#history');
   if (!app.doc.features.length) { list.innerHTML = '<li class="empty">Nothing yet. Start with <b>＋ Sketch</b>.</li>'; return; }
-  const hidden = new Set(app.doc.hiddenBodies || []); const feats = app.doc.features;
-  const stepLi = (f, i) => {
-    const r = app.results[f.id]; const t = TYPES[f.type]; const off = f.owner && hidden.has(f.owner);
+  { const sel = app.doc.features.find((f) => f.id === app.selectedId); const p = sel && partOfStep(sel); // selecting a step elsewhere opens its part
+    if (p && p !== activePart() && partIds().includes(p) && !app.newPartPending) { app.activePart = p; store.set('plato.active', p); showGhosts(); } }
+  const hidden = new Set(app.doc.hiddenBodies || []); const feats = app.doc.features; const act = activePart(); const ids = partIds();
+  const stepLi = (f) => {
+    const r = app.results[f.id]; const t = TYPES[f.type]; const off = partOfStep(f) && hidden.has(partOfStep(f));
     let note = '';
     if (r?.state === 'error') note = `<div class="note err">${esc(r.error)}</div>`;
     else if (f.type === 'sketch' && !off) { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); if (st.dof > 0) note = `<div class="note free" title="Not fully defined: it can still change by accident">${st.dof} free · not fully defined</div>`; }
+    if (!note && act && r?.bodies?.length > 1) note = `<div class="note">also changes ${r.bodies.filter((b) => b !== act).map((b) => esc(bodyLabel(b))).join(', ')}</div>`;
     const cls = [f.id === app.selectedId ? 'sel' : '', f.suppressed ? 'off' : '', off ? 'hid' : '', r?.state === 'error' ? 'bad' : '', app.mode === 'sketch' && editor.feature?.id === f.id ? 'editing' : ''].join(' ');
     return `<li class="${cls}" data-id="${f.id}" tabindex="0"><span class="grip" data-min="2" title="Drag to move (or Alt + ↑/↓)" aria-hidden="true">⠿</span><span class="ico">${t.icon}</span><span class="nm">${esc(f.name)}${note}</span>
-      <span class="acts">${f.type === 'sketch' ? '<button class="ib" data-act="dup" data-min="2" title="Duplicate this sketch">⧉</button>' : ''}<button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
+      <span class="acts"><button class="ib" data-act="copy" data-min="2" title="Copy (Ctrl+C), then paste in any part">⧉</button><button class="ib" data-act="sup" data-min="3" title="${f.suppressed ? 'Turn back on' : 'Turn off (suppress)'}">${f.suppressed ? '◌' : '●'}</button><button class="ib" data-act="del" title="Delete step">✕</button></span></li>`;
   };
-  // a part's group appears where its first step is; steps shared by several parts stay in their own place
-  const done = new Set(); let html = '';
-  feats.forEach((f, i) => {
-    if (!f.owner) { html += stepLi(f, i); return; }
-    if (done.has(f.owner)) return; done.add(f.owner);
-    const name = f.owner; const kids = feats.map((g, j) => [g, j]).filter(([g]) => g.owner === name);
-    const off = hidden.has(name); const open = !app.collapsed.has(name) || kids.some(([g]) => g.id === app.selectedId);
-    const kb = app.knownBodies.get(name); const b = kb?.bounds; const size = b && !off ? `${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])}` : off ? 'off · not calculated' : '';
-    const bad = kids.some(([g]) => app.results[g.id]?.state === 'error');
-    html += `<li class="grp ${off ? 'goff' : ''} ${open ? 'open' : ''}" data-body="${esc(name)}">
-      <div class="gh"><button class="ib gcar" data-gact="fold" title="${open ? 'Fold' : 'Unfold'}" aria-expanded="${open}">${open ? '▾' : '▸'}</button>
-        <span class="gn" title="Double-click to rename">${esc(bodyLabel(name))}${bad ? ' <span class="gbad" title="A step in this part has a problem">⚠</span>' : ''}<small>${kids.length} step${kids.length === 1 ? '' : 's'}${size ? ' · ' + size : ''}</small></span>
-        <span class="gacts"><button class="ib" data-gact="ren" title="Rename part">✎</button><button class="ib geye" data-gact="eye" title="${off ? 'Turn this part on' : 'Turn this part off (hidden and not calculated)'}" aria-pressed="${!off}">${off ? '◌' : '◉'}</button></span></div>
-      ${open ? `<ol class="gl">${kids.map(([g, j]) => stepLi(g, j)).join('')}</ol>` : ''}</li>`;
-  });
-  list.innerHTML = html + `<li class="newpart" data-min="2"><button class="np" type="button" title="Start a new, separate part (drop a step here to make it its own part)">＋ New part</button></li>`;
+  const sizeOf = (name) => { const b = app.knownBodies.get(name)?.bounds; return b && !hidden.has(name) ? `${fmt(b[1][0] - b[0][0])} × ${fmt(b[1][1] - b[0][1])} × ${fmt(b[1][2] - b[0][2])}` : hidden.has(name) ? 'off · not calculated' : ''; };
+  const eye = (name) => { const off = hidden.has(name); return `<button class="ib geye" data-gact="eye" title="${off ? 'Turn this part on' : 'Turn this part off (hidden and not calculated)'}" aria-pressed="${!off}">${off ? '◌' : '◉'}</button>`; };
+  const tail = () => {
+    const clip = store.get('plato.clip', null);
+    return `<li class="newpart" data-min="2">${clip?.features?.length ? `<button class="np paste" type="button" data-paste title="Paste into ${act ? esc(bodyLabel(act)) : 'this part'} (Ctrl+V)">⎘ Paste ${esc(clip.features.at(-1).name)}${clip.features.length > 1 ? ' + sketch' : ''}</button>` : ''}<button class="np" type="button" title="Start a new, separate part">＋ New part</button></li>`;
+  };
+  if (!ids.length) { list.innerHTML = feats.map(stepLi).join('') + tail(); return; }
+  let html = '';
+  const activeBlock = (name) => {
+    const steps = feats.filter((f) => inActive(f, name)); const bad = steps.some((f) => app.results[f.id]?.state === 'error');
+    const head = name ? `<div class="gh"><span class="gcar" aria-hidden="true">▾</span><span class="gn" title="Double-click to rename">${esc(bodyLabel(name))}${bad ? ' <span class="gbad" title="A step in this part has a problem">⚠</span>' : ''}<small>working on this part${sizeOf(name) ? ' · ' + sizeOf(name) : ''}</small></span><span class="gacts"><button class="ib" data-gact="ren" title="Rename part">✎</button>${eye(name)}</span></div>`
+      : `<div class="gh"><span class="gcar" aria-hidden="true">▾</span><span class="gn">New part<small>sketch, then Extrude or Revolve</small></span></div>`;
+    return `<li class="grp open active ${name && hidden.has(name) ? 'goff' : ''}" data-body="${esc(name || '')}">${head}<ol class="gl">${steps.map(stepLi).join('')}${tail()}</ol></li>`;
+  };
+  for (const name of ids) {
+    if (name === act) { html += activeBlock(name); continue; }
+    const n = feats.filter((f) => partOfStep(f) === name).length;
+    html += `<li class="grp ghost ${hidden.has(name) ? 'goff' : ''}" data-body="${esc(name)}" title="Click to work on this part"><div class="gh"><span class="gcar" aria-hidden="true">▸</span><span class="gn">${esc(bodyLabel(name))}<small>${n} step${n === 1 ? '' : 's'}${sizeOf(name) ? ' · ' + sizeOf(name) : ''}</small></span><span class="gacts">${eye(name)}</span></div></li>`;
+  }
+  if (act === null) html += activeBlock(null);
+  list.innerHTML = html;
 }
 function renameBody(name) {
   const gn = document.querySelector(`#history li.grp[data-body="${CSS.escape(name)}"] .gn`); if (!gn) return;
@@ -474,71 +507,75 @@ function toggleBody(name) {
   mutate(() => { app.doc.hiddenBodies = [...h]; });
 }
 $('#history').addEventListener('click', (e) => {
-  const g = e.target.closest('[data-gact]'); const grp = e.target.closest('li.grp');
-  if (!grp || e.target.closest('li[data-id]')) return;
-  const name = grp.dataset.body; const act = g?.dataset.gact;
+  const grp = e.target.closest('li.grp'); if (!grp || e.target.closest('li[data-id], li.newpart, input')) return;
+  const name = grp.dataset.body; const act = e.target.closest('[data-gact]')?.dataset.gact;
   if (act === 'eye') { toggleBody(name); return; }
-  if (act === 'ren') { renameBody(name); return; }
-  if (e.target.closest('input')) return;
-  const fold = () => { app.collapsed.has(name) ? app.collapsed.delete(name) : app.collapsed.add(name); store.set('plato.collapsed', [...app.collapsed]); renderHistory(); };
-  clearTimeout(app.foldTimer);
-  if (act === 'fold') { fold(); return; }
-  if (e.target.closest('.gn')) { if (e.detail >= 2) { renameBody(name); return; } app.foldTimer = setTimeout(fold, 260); return; } // wait: it may be a double-click to rename
-  fold();
+  if (grp.classList.contains('ghost')) { activatePart(name); return; }
+  if (act === 'ren' || (e.detail >= 2 && e.target.closest('.gn') && name)) renameBody(name);
 });
-// ---------------------------------------------------------------- moving steps (drag & drop, Alt+↑/↓) and new parts
+
+// ---------------------------------------------------------------- copy & paste steps (also into another part or project)
+function copyStep(f) {
+  const A = app.doc.features; const sk = (f.type === 'extrude' || f.type === 'revolve') && f.sketchId ? A.find((x) => x.id === f.sketchId) : null;
+  const features = JSON.parse(JSON.stringify(sk ? [sk, f] : [f])).map((x) => { delete x.owner; delete x.part; return x; });
+  store.set('plato.clip', { features }); renderHistory();
+  toast(`Copied “${f.name}”${sk ? ' with its sketch' : ''}. Open any part and paste (Ctrl+V).`, 'ok');
+}
+function pasteSteps() {
+  const clip = store.get('plato.clip', null); if (!clip?.features?.length) { toast('Nothing copied yet: use ⧉ on a step, or Ctrl+C.', 'info'); return; }
+  if (app.mode === 'sketch') exitSketch();
+  const act = activePart(); const A = app.doc.features; const idMap = {};
+  const copies = JSON.parse(JSON.stringify(clip.features)).map((x) => { idMap[x.id] = newFid(); return x; }).map((x) => {
+    x.id = idMap[x.id]; if (x.sketchId && idMap[x.sketchId]) x.sketchId = idMap[x.sketchId];
+    let n = 2; const base = x.name.replace(/ \(copy( \d+)?\)$/, ''); x.name = `${base} (copy)`; while (A.some((y) => y.name === x.name)) x.name = `${base} (copy ${n++})`;
+    if (act) { x.part = act; if (x.type !== 'sketch') { if ((x.mode || 'add') === 'new') x.mode = 'add'; x.body = act; } }
+    return x;
+  });
+  const sel = A.find((x) => x.id === app.selectedId); const lastOfPart = [...A].reverse().find((x) => act && partOfStep(x) === act);
+  const at = sel && inActive(sel, act) ? A.indexOf(sel) + 1 : lastOfPart ? A.indexOf(lastOfPart) + 1 : A.length;
+  mutate(() => { app.doc.features.splice(at, 0, ...copies); app.selectedId = copies.at(-1).id; });
+  renderProps(); showSelectedSketch();
+  toast(`Pasted into ${act ? bodyLabel(act) : 'the new part'}.`, 'ok');
+}
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || app.mode === 'sketch' || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'c' && app.selectedId && !getSelection()?.toString()) { const f = app.doc.features.find((x) => x.id === app.selectedId); if (f) { e.preventDefault(); copyStep(f); } }
+  if (k === 'v' && store.get('plato.clip', null)) { e.preventDefault(); pasteSteps(); }
+});
+
+// ---------------------------------------------------------------- reordering steps inside the part (drag & drop, Alt+↑/↓) and new parts
 const SOLID = new Set(['extrude', 'revolve', 'box', 'cylinder']);
-const partOf = (f) => f.owner || null;
 // which part does a step change? "latest part" depends on the order, so pin it before moving
 function pinBody(f) { if (f.type !== 'sketch' && (f.mode || 'add') !== 'new' && (!f.body || f.body === 'last') && f.owner) f.body = f.owner; }
-function setPart(f, part) {
-  if (f.type === 'sketch') return true;
-  if (SOLID.has(f.type) && (f.mode || 'add') === 'new') {
-    if (f.owner === part) return true;
-    const others = app.doc.features.filter((g) => g !== f && g.owner === f.owner && f.owner && !(g.type === 'sketch' && g.id === f.sketchId));
-    if (others.length) { toast(`“${f.name}” makes the part ${bodyLabel(f.owner)}. Move or delete that part’s other steps first.`, 'warn'); return false; }
-    f.mode = 'add';
-  }
-  f.body = part; return true;
-}
-// move a step (plus a sketch only it uses) to a new place; target = { before | after: id } or { into: part } or { newPart: true }
+// move a step (plus a sketch only it uses) to a new place; target = { before | after: id }
 function moveStep(id, target) {
   const A = app.doc.features; const f = A.find((x) => x.id === id); if (!f) return;
   const sk = (f.type === 'extrude' || f.type === 'revolve') && f.sketchId ? A.find((x) => x.id === f.sketchId) : null;
   const carry = sk && !A.some((x) => x !== f && x.sketchId === sk.id) && A.indexOf(sk) < A.indexOf(f) ? [sk, f] : [f];
   if (target.before === id || target.after === id) return;
   const snap = JSON.stringify(app.doc);
-  const next = A.filter((x) => !carry.includes(x)); let at, part;
-  if (target.newPart) {
-    if (!SOLID.has(f.type)) { toast('Only an Extrude, Revolve, Box or Cylinder can start a new part.', 'info'); return; }
-    at = next.length;
-  } else if (target.into) { part = target.into; const last = next.map((x, k) => [x, k]).filter(([x]) => x.owner === part).pop(); at = last ? last[1] + 1 : next.length; }
-  else { const ref = target.before || target.after; const k = next.findIndex((x) => x.id === ref); if (k < 0) return; at = target.before ? k : k + 1; part = next[k].owner || null; }
-  next.splice(at, 0, ...carry);
-  // sketches must come before the steps that use them
-  const bad = next.find((x, k) => (x.type === 'extrude' || x.type === 'revolve') && x.sketchId && next.findIndex((y) => y.id === x.sketchId) > k);
+  const next = A.filter((x) => !carry.includes(x)); const ref = target.before || target.after; const k = next.findIndex((x) => x.id === ref); if (k < 0) return;
+  next.splice(target.before ? k : k + 1, 0, ...carry);
+  const bad = next.find((x, j) => (x.type === 'extrude' || x.type === 'revolve') && x.sketchId && next.findIndex((y) => y.id === x.sketchId) > j);
   if (bad) { toast(`“${bad.name}” uses ${next.find((y) => y.id === bad.sketchId)?.name}, so that sketch must stay above it.`, 'warn'); return; }
   pinBody(f);
-  // a step that works on a part can't go above the step that makes that part
-  { const P = target.newPart ? null : part && part !== f.owner ? part : (f.body && f.body !== 'last' ? f.body : f.owner);
-    const makes = SOLID.has(f.type) && ((f.mode || 'add') === 'new' || f.owner === P && !next.slice(0, next.indexOf(f)).some((x) => x.owner === P && SOLID.has(x.type)));
-    if (P && !makes && f.type !== 'sketch') {
-      const ci = next.findIndex((x) => x.owner === P && x !== f && SOLID.has(x.type) && ((x.mode || 'add') === 'new' || true));
-      if (ci < 0 || ci > next.indexOf(f)) { toast(`“${f.name}” works on ${bodyLabel(P)}, so it has to stay below the step that makes ${bodyLabel(P)}.`, 'warn'); app.doc = JSON.parse(snap); return; }
-    } }
-  if (target.newPart) { f.mode = 'new'; delete f.body; f.owner = null; }
-  else if (part && part !== f.owner) { if (!setPart(f, part)) { app.doc = JSON.parse(snap); return; } carry.forEach((x) => { x.owner = part; }); }
+  const P = f.body && f.body !== 'last' ? f.body : f.owner; const makes = SOLID.has(f.type) && partIds().includes(f.id);
+  if (P && !makes && f.type !== 'sketch') {
+    const ci = next.findIndex((x) => x.id === P);
+    if (ci < 0 || ci > next.indexOf(f)) { toast(`“${f.name}” works on ${bodyLabel(P)}, so it has to stay below the step that makes ${bodyLabel(P)}.`, 'warn'); app.doc = JSON.parse(snap); return; }
+  }
+  if (makes && next.some((x, j) => j < next.indexOf(f) && x.id !== f.id && partOfStep(x) === f.id && x.type !== 'sketch')) { toast(`“${f.name}” makes this part, so it has to stay above the part’s other steps.`, 'warn'); app.doc = JSON.parse(snap); return; }
   const after = JSON.parse(JSON.stringify({ ...app.doc, features: next }));
   app.doc = JSON.parse(snap); mutate(() => { app.doc.features = after.features; app.selectedId = id; });
-  if (part && app.collapsed.delete(part)) store.set('plato.collapsed', [...app.collapsed]);
 }
 $('#history').addEventListener('keydown', (e) => {
   if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return; const li = e.target.closest('li[data-id]'); if (!li) return;
-  e.preventDefault(); const A = app.doc.features; const i = A.findIndex((f) => f.id === li.dataset.id); const j = e.key === 'ArrowUp' ? i - 1 : i + 1; if (j < 0 || j >= A.length) return;
-  moveStep(li.dataset.id, e.key === 'ArrowUp' ? { before: A[j].id } : { after: A[j].id });
+  e.preventDefault(); const vis = [...document.querySelectorAll('#history li[data-id]')].map((x) => x.dataset.id); const i = vis.indexOf(li.dataset.id); const j = e.key === 'ArrowUp' ? i - 1 : i + 1; if (j < 0 || j >= vis.length) return;
+  moveStep(li.dataset.id, e.key === 'ArrowUp' ? { before: vis[j] } : { after: vis[j] });
   requestAnimationFrame(() => document.querySelector(`#history li[data-id="${li.dataset.id}"]`)?.focus());
 });
-// drag with mouse, pen or finger on the ⠿ handle
+// drag with mouse, pen or finger on the ⠿ handle (within the part you're working on)
 let drag = null;
 $('#history').addEventListener('pointerdown', (e) => {
   const grip = e.target.closest('.grip'); if (!grip || e.button > 0) return; const li = grip.closest('li[data-id]');
@@ -551,10 +588,8 @@ $('#history').addEventListener('pointerdown', (e) => {
 });
 function dragTarget(x, y) {
   const el = document.elementFromPoint(x, y); if (!el) return null;
-  if (el.closest('li.newpart')) return { t: { newPart: true }, el: el.closest('li.newpart') };
   const step = el.closest('#history li[data-id]');
-  if (step && step.dataset.id !== drag.id) { const r = step.getBoundingClientRect(); return { t: y < r.top + r.height / 2 ? { before: step.dataset.id } : { after: step.dataset.id }, el: step, line: y < r.top + r.height / 2 ? r.top : r.bottom, r }; }
-  const gh = el.closest('#history li.grp > .gh'); if (gh) return { t: { into: gh.parentElement.dataset.body }, el: gh };
+  if (step && step.dataset.id !== drag.id) { const r = step.getBoundingClientRect(); const top = y < r.top + r.height / 2; return { t: top ? { before: step.dataset.id } : { after: step.dataset.id }, line: top ? r.top : r.bottom, r }; }
   return null;
 }
 window.addEventListener('pointermove', (e) => {
@@ -562,26 +597,29 @@ window.addEventListener('pointermove', (e) => {
   drag.ghost.style.top = (e.clientY - drag.dy) + 'px';
   const sc = innerWidth > 900 ? $('#left') : document.scrollingElement; const sr = sc.getBoundingClientRect?.() || { top: 0, bottom: innerHeight };
   if (e.clientY < sr.top + 40) sc.scrollTop -= 8; else if (e.clientY > sr.bottom - 40) sc.scrollTop += 8;
-  document.querySelectorAll('#history .drop-into').forEach((n) => n.classList.remove('drop-into'));
   const hit = dragTarget(e.clientX, e.clientY); drag.target = hit?.t || null;
-  if (hit?.line != null) { Object.assign(drag.line.style, { left: hit.r.left + 'px', width: hit.r.width + 'px', top: hit.line - 1 + 'px' }); drag.line.hidden = false; }
-  else { drag.line.hidden = true; hit?.el.classList.add('drop-into'); }
+  if (hit) { Object.assign(drag.line.style, { left: hit.r.left + 'px', width: hit.r.width + 'px', top: hit.line - 1 + 'px' }); drag.line.hidden = false; } else drag.line.hidden = true;
 });
 function endDrag(apply) {
   if (!drag) return; const d = drag; drag = null;
-  d.ghost.remove(); d.line.remove(); d.li.classList.remove('dragging'); document.querySelectorAll('#history .drop-into').forEach((n) => n.classList.remove('drop-into'));
+  d.ghost.remove(); d.line.remove(); d.li.classList.remove('dragging');
   if (apply && d.moved && d.target) moveStep(d.id, d.target);
 }
 window.addEventListener('pointerup', () => endDrag(true)); window.addEventListener('pointercancel', () => endDrag(false));
 window.addEventListener('keydown', (e) => { if (drag && e.key === 'Escape') endDrag(false); }, true);
-// "＋ New part": start one from a box, a cylinder or a sketch
+// "＋ New part": start one from a box, a cylinder or a sketch, and work on it
 function newPart(kind) {
   if (app.mode === 'sketch') exitSketch(); app.selectedId = app.doc.features.at(-1)?.id || null;
-  if (kind === 'sketch') { addFeature('sketch'); app.newPartSketch = app.selectedId; toast('Draw the shape, then Extrude or Revolve it: it becomes a new part.', 'info'); return; }
-  addFeature(kind); const f = app.doc.features.find((x) => x.id === app.selectedId); if (f) { f.mode = 'new'; delete f.body; changed(); renderProps(); }
+  if (kind === 'sketch') {
+    app.activePart = null; app.newPartPending = true; addFeature('sketch'); app.newPartSketch = app.selectedId;
+    toast('Draw the shape, then Extrude or Revolve it: it becomes the new part.', 'info'); return;
+  }
+  app.newPartPending = true; app.activePart = null; addFeature(kind);
+  const f = app.doc.features.find((x) => x.id === app.selectedId); if (f) { f.mode = 'new'; delete f.body; delete f.part; app.activePart = f.id; app.newPartPending = false; store.set('plato.active', f.id); changed(); renderProps(); }
 }
 $('#history').addEventListener('click', (e) => {
-  const np = e.target.closest('button.np'); if (!np) return;
+  if (e.target.closest('[data-paste]')) { pasteSteps(); return; }
+  const np = e.target.closest('button.np:not(.paste)'); if (!np) return;
   const li = np.closest('li.newpart'); if (li.querySelector('.npm')) { li.querySelector('.npm').remove(); return; }
   li.insertAdjacentHTML('beforeend', `<div class="npm"><button type="button" data-np="box">▣ Box</button><button type="button" data-np="cylinder">◉ Cylinder</button><button type="button" data-np="sketch">✎ Sketch</button></div>`);
 });
@@ -590,7 +628,7 @@ $('#history').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-id]'); if (!li) return; const id = li.dataset.id; const act = e.target.closest('[data-act]')?.dataset.act;
   const i = app.doc.features.findIndex((f) => f.id === id);
   if (act === 'del') { if (app.mode === 'sketch' && editor.feature.id === id) exitSketch(); mutate(() => { app.doc.features.splice(i, 1); if (app.selectedId === id) app.selectedId = null; }); renderProps(); return; }
-  if (act === 'dup') { duplicateSketch(app.doc.features[i]); return; }
+  if (act === 'copy') { copyStep(app.doc.features[i]); return; }
   if (act === 'sup') { mutate(() => { app.doc.features[i].suppressed = !app.doc.features[i].suppressed; }); return; }
   if (app.mode === 'sketch' && editor.feature.id !== id) exitSketch();
   if (app.pick && app.pick.fid !== id) stopPick();
@@ -688,12 +726,12 @@ function renderProps() {
   }
   if (f.type === 'sketch' && f.plane === 'face') extra += `<button class="btn wide" id="pick-face">${app.pick?.fid === f.id ? 'Cancel' : 'Pick another face'}</button>`;
   if (f.type === 'sketch') { const st = solveSketch(JSON.parse(JSON.stringify(f.sketch)), app.scope); extra += `<button class="btn primary wide" id="edit-sketch">${app.mode === 'sketch' ? 'Editing…' : 'Edit sketch'}</button><p class="muted">${f.sketch.lines.length} lines, ${f.sketch.circles.length} circles, ${f.sketch.constraints.length} constraints · ${!f.sketch.lines.length && !f.sketch.circles.length ? 'empty' : st.dof === 0 ? '<b class="ok">fully defined</b>' : `<b class="unsure">${st.dof} free</b>`}</p>`; }
-  if (f.type === 'sketch' && app.level >= 2) extra += `<button class="btn wide" id="dup-sketch">⧉ Duplicate sketch</button>`;
+  if (app.level >= 2) extra += `<button class="btn wide" id="dup-sketch">⧉ Copy${(f.type === 'extrude' || f.type === 'revolve') ? ' (with its sketch)' : ''}</button><div class="muted small">Then open any part and paste with Ctrl+V or ⎘ Paste.</div>`;
   box.innerHTML = `<div class="ph"><span class="ico">${t.icon}</span><input class="fname" value="${esc(f.name)}" aria-label="Step name"></div><p class="muted">${t.help}</p>
     <div id="prop-status">${status}</div>
     <div class="fields">${FIELDS[f.type].map(field).join('')}</div>${extra}`;
   $('#edit-sketch')?.addEventListener('click', () => enterSketch(f.id));
-  $('#dup-sketch')?.addEventListener('click', () => duplicateSketch(f));
+  $('#dup-sketch')?.addEventListener('click', () => copyStep(f));
   $('#pick-edges')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('edge', f.id)));
   $('#pick-face')?.addEventListener('click', () => (app.pick?.fid === f.id ? stopPick() : startPick('face', f.id)));
 }

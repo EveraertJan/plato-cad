@@ -122,21 +122,22 @@ export class Viewer {
   setMeshes(meshes, { ghost = false } = {}) {
     for (const c of [...this.models.children]) { c.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); this.models.remove(c); }
     meshes.forEach((m, i) => {
+      const gh = ghost || !!m.ghost; // faded: a part you're not working on (or everything while sketching)
       const grp = new THREE.Group(); grp.userData.name = m.name;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(m.vertices, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
       geo.setIndex(new THREE.BufferAttribute(m.triangles, 1));
-      const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, clipping: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: ghost, depthWrite: !ghost,
-        uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: ghost ? 1 : 0 }, cell: { value: 3.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
+      const mat = new THREE.ShaderMaterial({ vertexShader: STIPPLE_VS, fragmentShader: STIPPLE_FS, side: THREE.DoubleSide, clipping: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: gh, depthWrite: !gh,
+        uniforms: { ink: { value: this.ink.clone() }, paper: { value: this.paper.clone() }, ghost: { value: gh ? 1 : 0 }, cell: { value: 3.2 * this.renderer.getPixelRatio() }, seed: { value: i * 3.7 } } });
       grp.userData.data = m; grp.add(new THREE.Mesh(geo, mat));
       const pr = this.renderer.getPixelRatio();
-      const hull = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HULL_VS, fragmentShader: HULL_FS, side: THREE.BackSide, transparent: ghost, clipping: true,
-        uniforms: { ink: { value: this.ink.clone() }, opacity: { value: ghost ? 0.4 : 1 }, thickness: { value: 1.1 * pr }, resolution: { value: new THREE.Vector2(this.host.clientWidth * pr, this.host.clientHeight * pr) } } }));
+      const hull = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: HULL_VS, fragmentShader: HULL_FS, side: THREE.BackSide, transparent: gh, clipping: true,
+        uniforms: { ink: { value: this.ink.clone() }, opacity: { value: gh ? 0.4 : 1 }, thickness: { value: 1.1 * pr }, resolution: { value: new THREE.Vector2(this.host.clientWidth * pr, this.host.clientHeight * pr) } } }));
       hull.userData.hull = true; hull.renderOrder = -1; grp.add(hull);
-      if (ghost) { const depth = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); depth.renderOrder = -2; grp.add(depth); }
+      if (gh) { const depth = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); depth.renderOrder = -2; grp.add(depth); }
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(m.lines, 3));
-      grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: ghost, opacity: ghost ? 0.4 : 1 })));
+      grp.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: this.edgeColor, transparent: gh, opacity: gh ? 0.4 : 1 })));
       grp.visible = !m.hidden;
       this.models.add(grp);
     });
